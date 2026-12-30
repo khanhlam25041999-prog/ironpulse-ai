@@ -1,0 +1,1236 @@
+/* IronPulse AI Frontend Application */
+
+const state = {
+  view: "dashboard",
+  programs: [],
+  workouts: [],
+  profile: {},
+  loggerExercises: [], // [{ exercise_id, exercise_name_ru, exercise_name_en, sets: [{weight_kg, reps, rpe}] }]
+  loggerProgramDayId: null,
+  libOffset: 0,
+  libTotal: 0,
+  libItems: [],
+  pickerContext: null, // 'logger' | { type: 'program_day', dayId }
+  activeTechExercise: null,
+  timerSec: 90,
+  timerDefault: 90,
+  timerInterval: null,
+  aiStrengthCache: null,
+};
+
+const DRAFT_KEY = "ironpulse_active_workout_v1";
+
+function saveDraft() {
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({
+      title: document.getElementById("w-title")?.value || "Силовая тренировка",
+      notes: document.getElementById("w-notes")?.value || "",
+      program_day_id: state.loggerProgramDayId,
+      exercises: state.loggerExercises,
+    }));
+  } catch (_) {}
+}
+
+function restoreDraft() {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return;
+    const d = JSON.parse(raw);
+    if (d && Array.isArray(d.exercises) && d.exercises.length) {
+      state.loggerExercises = d.exercises;
+      state.loggerProgramDayId = d.program_day_id || null;
+      if (d.title) document.getElementById("w-title").value = d.title;
+      if (d.notes) document.getElementById("w-notes").value = d.notes;
+    }
+  } catch (_) {}
+}
+
+function playTimerBeep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.22].forEach((offset) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.18, ctx.currentTime + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + offset);
+      osc.stop(ctx.currentTime + offset + 0.19);
+    });
+  } catch (_) {}
+}
+
+// ---------------- API Helpers ----------------
+function getMediaSrc(relPath) {
+  if (typeof window.mediaUrl === "function") return window.mediaUrl(relPath);
+  return `/api/media/${relPath}`;
+}
+
+async function api(url, opts = {}) {
+  if (typeof window.STATIC_API_HANDLER === "function") {
+    return window.STATIC_API_HANDLER(url, opts);
+  }
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...opts,
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), 2800);
+}
+
+function esc(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function calcLocal1RM(w, r, rpe = 9) {
+  w = parseFloat(w) || 0;
+  r = parseInt(r, 10) || 0;
+  rpe = Math.max(5, Math.min(10, parseFloat(rpe) || 9));
+  if (w <= 0 || r <= 0) return 0;
+  const eff = r + Math.max(0, 10 - rpe);
+  if (eff <= 1) return Math.round(w * 10) / 10;
+  const epley = w * (1 + eff / 30);
+  const wathen = (100 * w) / (48.8 + 53.8 * Math.exp(-0.075 * eff));
+  return Math.round(((epley + wathen) / 2) * 10) / 10;
+}
+
+// ---------------- Navigation ----------------
+function switchView(view) {
+  state.view = view;
+  document.querySelectorAll(".view").forEach((v) => v.classList.add("hidden"));
+  document.getElementById(`view-${view}`).classList.remove("hidden");
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === view);
+  });
+
+  if (view === "dashboard") loadDashboard();
+  if (view === "journal") { loadProgramsForSelect(); loadWorkoutsHistory(); }
+  if (view === "programs") loadPrograms();
+  if (view === "ai") { loadProfile(); loadAIStrength(); runQuick1RM(); }
+  if (view === "library" && state.libItems.length === 0) loadLibrary(true);
+}
+
+document.querySelectorAll(".nav-btn").forEach((btn) => {
+  btn.addEventListener("click", () => switchView(btn.dataset.view));
+});
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove("open");
+}
+
+// ---------------- DASHBOARD ----------------
+async function loadDashboard() {
+  const data = await api("/api/dashboard");
+  document.getElementById("dash-name").textContent = data.profile.name || "Атлет";
+
+  const st = data.stats;
+  document.getElementById("dash-kpis").innerHTML = `
+    <div class="kpi-card">
+      <div class="kpi-label">Уровень силы (ИИ)</div>
+      <div class="kpi-value text-accent">${esc(st.overall_level)}</div>
+      <div class="kpi-sub">Вес тела: ${data.profile.bodyweight_kg} кг</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Индекс DOTS / Троеборье</div>
+      <div class="kpi-value text-cyan">${st.dots_score || "—"}</div>
+      <div class="kpi-sub">Сумма 1ПМ: ${st.sbd_total ? st.sbd_total + " кг" : "запишите базу"}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Общий тоннаж</div>
+      <div class="kpi-value">${Math.round(st.total_volume_kg).toLocaleString("ru-RU")} кг</div>
+      <div class="kpi-sub">${st.total_sets} рабочих подходов · ${st.total_reps} повт.</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Тренировок в дневнике</div>
+      <div class="kpi-value text-amber">${st.workouts_count}</div>
+      <div class="kpi-sub">Локальная база SQLite</div>
+    </div>
+  `;
+
+  // Volume SVG Bar Chart
+  const series = data.volume_series || [];
+  const chartEl = document.getElementById("dash-volume-chart");
+  if (!series.length) {
+    chartEl.innerHTML = `<div style="color:var(--text-dim);padding:40px 0;text-align:center;">Запишите первую тренировку, чтобы увидеть график тоннажа</div>`;
+  } else {
+    const maxV = Math.max(...series.map((s) => s.volume), 100);
+    const w = 520, h = 190, padB = 28, padT = 18;
+    const barW = Math.min(44, Math.floor((w - 40) / series.length) - 8);
+    const bars = series.map((s, i) => {
+      const bh = Math.max(8, Math.round(((s.volume / maxV) * (h - padB - padT))));
+      const x = 24 + i * ((w - 40) / series.length);
+      const y = h - padB - bh;
+      const lbl = s.date.slice(5);
+      return `
+        <g>
+          <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="6" fill="url(#barGrad)" />
+          <text x="${x + barW / 2}" y="${y - 5}" text-anchor="middle" fill="#cbd5e1" font-size="10" font-weight="700">${Math.round(s.volume)}</text>
+          <text x="${x + barW / 2}" y="${h - 8}" text-anchor="middle" fill="#64748b" font-size="10">${lbl}</text>
+        </g>
+      `;
+    }).join("");
+    chartEl.innerHTML = `
+      <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;">
+        <defs>
+          <linearGradient id="barGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#22c55e" />
+            <stop offset="100%" stop-color="#06b6d4" />
+          </linearGradient>
+        </defs>
+        ${bars}
+      </svg>
+    `;
+  }
+
+  // Insights
+  const insEl = document.getElementById("dash-insights");
+  if (!data.insights.length) {
+    insEl.innerHTML = `<div style="color:var(--text-dim);">Запишите тренировки с весами — ИИ выявит сильные стороны и дисбалансы.</div>`;
+  } else {
+    insEl.innerHTML = data.insights.map((ins) => `
+      <div class="insight-box ${esc(ins.type)}">
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:3px;">${esc(ins.title)}</div>
+        <div style="font-size:13px;color:var(--text-muted);">${esc(ins.text)}</div>
+      </div>
+    `).join("");
+  }
+
+  // Calendar
+  renderCalendar(data.workout_dates || []);
+
+  // Bodyweight quick chart
+  const bws = data.bodyweight_logs || [];
+  document.getElementById("dash-bw-latest").textContent = `${data.profile.bodyweight_kg} кг`;
+  document.getElementById("quick-bw-input").placeholder = `Вес сегодня (текущий ${data.profile.bodyweight_kg} кг)`;
+  renderLineChart("dash-bw-chart", bws.map((b) => ({ label: b.date.slice(5), value: b.weight_kg })), "кг", "#06b6d4");
+
+  // Top Lifts
+  const liftsEl = document.getElementById("dash-top-lifts");
+  if (!data.top_lifts.length) {
+    liftsEl.innerHTML = `<div style="color:var(--text-dim);">Нет данных по силовым</div>`;
+  } else {
+    liftsEl.innerHTML = data.top_lifts.map((l) => `
+      <div class="row" style="justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);">
+        <div>
+          <div style="font-weight:700;font-size:13.5px;">${esc(l.name_ru)}</div>
+          <div style="font-size:12px;color:var(--text-dim);">Последний: ${l.last_weight} кг × ${l.last_reps} (RPE ${l.last_rpe})</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-weight:800;font-size:16px;color:var(--accent);">${l.all_time_1rm} кг</div>
+          <div style="font-size:11px;color:var(--cyan);">1ПМ (${l.ratio_bw}×BW)</div>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  // Recent Workouts
+  const rwEl = document.getElementById("dash-recent-workouts");
+  if (!data.recent_workouts.length) {
+    rwEl.innerHTML = `<div style="color:var(--text-dim);">Тренировок пока нет</div>`;
+  } else {
+    rwEl.innerHTML = data.recent_workouts.map((w) => `
+      <div class="row" style="justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);">
+        <div>
+          <div style="font-weight:700;font-size:13.5px;">${esc(w.title)}</div>
+          <div style="font-size:12px;color:var(--text-dim);">${esc(w.date)} · ${w.duration_min} мин · RPE ${w.mood_rpe}</div>
+        </div>
+        <span class="pill pill-green">Записано</span>
+      </div>
+    `).join("");
+  }
+}
+
+function renderCalendar(workoutDates) {
+  const set = new Set(workoutDates);
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const monthNames = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
+  document.getElementById("dash-cal-month").textContent = `${monthNames[month]} ${year}`;
+
+  const firstDay = new Date(year, month, 1).getDay(); // 0=Sun
+  const startOffset = (firstDay + 6) % 7; // Mon=0
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const todayStr = now.toISOString().slice(0, 10);
+
+  const heads = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map((h) => `<div class="cal-head">${h}</div>`).join("");
+  let cells = "";
+  for (let i = 0; i < startOffset; i++) cells += `<div class="cal-cell empty"></div>`;
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const cls = ["cal-cell"];
+    if (set.has(iso)) cls.push("has-workout");
+    if (iso === todayStr) cls.push("today");
+    cells += `<div class="${cls.join(" ")}" title="${iso}">${d}</div>`;
+  }
+  document.getElementById("dash-calendar").innerHTML = `<div class="cal-grid">${heads}${cells}</div>`;
+}
+
+function renderLineChart(elId, points, unit = "кг", color = "#22c55e") {
+  const el = document.getElementById(elId);
+  if (!points || !points.length) {
+    el.innerHTML = `<div style="color:var(--text-dim);text-align:center;padding:24px 0;">Недостаточно данных для графика</div>`;
+    return;
+  }
+  const w = 500, h = 150, padX = 34, padT = 22, padB = 26;
+  const vals = points.map((p) => p.value);
+  const minV = Math.min(...vals) * 0.96;
+  const maxV = Math.max(...vals) * 1.04 + 0.1;
+  const stepX = points.length > 1 ? (w - padX * 2) / (points.length - 1) : 0;
+
+  const coords = points.map((p, i) => {
+    const x = points.length > 1 ? padX + i * stepX : w / 2;
+    const y = padT + (1 - (p.value - minV) / (maxV - minV)) * (h - padT - padB);
+    return { x, y, ...p };
+  });
+
+  const poly = coords.map((c) => `${c.x},${c.y}`).join(" ");
+  const dots = coords.map((c) => `
+    <circle cx="${c.x}" cy="${c.y}" r="4.5" fill="${color}" stroke="#0a0d14" stroke-width="2" />
+    <text x="${c.x}" y="${c.y - 9}" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="700">${c.value}</text>
+    <text x="${c.x}" y="${h - 6}" text-anchor="middle" fill="#64748b" font-size="10">${esc(c.label)}</text>
+  `).join("");
+
+  el.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;">
+      ${coords.length > 1 ? `<polyline fill="none" stroke="${color}" stroke-width="2.5" points="${poly}" />` : ""}
+      ${dots}
+    </svg>
+  `;
+}
+
+async function logQuickBodyweight() {
+  const inp = document.getElementById("quick-bw-input");
+  const wt = parseFloat(inp.value);
+  if (!wt || wt < 25 || wt > 250) { toast("Введите корректный вес (кг)"); return; }
+  await api("/api/bodyweight", { method: "POST", body: JSON.stringify({ weight_kg: wt }) });
+  inp.value = "";
+  toast(`⚖️ Вес ${wt} кг записан и синхронизирован с ИИ!`);
+  loadDashboard();
+}
+
+// ---------------- REST TIMER ----------------
+function updateTimerDisplay() {
+  const m = String(Math.floor(state.timerSec / 60)).padStart(2, "0");
+  const s = String(state.timerSec % 60).padStart(2, "0");
+  document.getElementById("timer-display").textContent = `${m}:${s}`;
+}
+
+function setTimer(sec) {
+  clearInterval(state.timerInterval);
+  state.timerInterval = null;
+  state.timerSec = sec;
+  state.timerDefault = sec;
+  document.getElementById("timer-toggle-btn").textContent = "Старт";
+  updateTimerDisplay();
+}
+
+function toggleTimer() {
+  const btn = document.getElementById("timer-toggle-btn");
+  if (state.timerInterval) {
+    clearInterval(state.timerInterval);
+    state.timerInterval = null;
+    btn.textContent = "Старт";
+  } else {
+    btn.textContent = "Пауза";
+    state.timerInterval = setInterval(() => {
+      state.timerSec--;
+      if (state.timerSec <= 0) {
+        clearInterval(state.timerInterval);
+        state.timerInterval = null;
+        state.timerSec = 0;
+        btn.textContent = "Старт";
+        playTimerBeep();
+        toast("⏱️ Отдых закончен! Пора делать следующий подход!");
+      }
+      updateTimerDisplay();
+    }, 1000);
+  }
+}
+
+function startRestTimerAuto(sec = 90) {
+  const toggle = document.getElementById("auto-timer-toggle");
+  if (!toggle || !toggle.checked) return;
+  setTimer(sec);
+  toggleTimer();
+}
+
+function resetTimer() {
+  setTimer(state.timerDefault);
+}
+
+// ---------------- WORKOUT JOURNAL / LOGGER ----------------
+async function loadProgramsForSelect() {
+  state.programs = await api("/api/programs");
+  const sel = document.getElementById("logger-program-select");
+  const curVal = sel.value;
+  sel.innerHTML = `<option value="">Загрузить день из программы...</option>`;
+  state.programs.forEach((p) => {
+    (p.days || []).forEach((d) => {
+      const opt = document.createElement("option");
+      opt.value = d.id;
+      opt.textContent = `${p.name} — ${d.name}`;
+      sel.appendChild(opt);
+    });
+  });
+  sel.value = curVal;
+}
+
+async function fetchLastExerciseHint(exObj) {
+  if (!exObj.exercise_id) return;
+  try {
+    const info = await api(`/api/exercises/${encodeURIComponent(exObj.exercise_id)}/last`);
+    exObj.ai_target = info.ai_target;
+    exObj.last_sets = info.last_sets || [];
+    exObj.all_time_1rm = info.all_time_1rm || 0;
+    // Smart auto-fill if all weights are currently 0 and we have history
+    if (info.ai_target && exObj.sets.every((s) => !s.weight_kg)) {
+      exObj.sets.forEach((s) => {
+        s.weight_kg = info.ai_target.weight_kg;
+        s.reps = info.ai_target.reps;
+      });
+    }
+    renderLoggerExercises();
+  } catch (_) {}
+}
+
+function startProgramDayInJournal(dayId) {
+  let foundDay = null;
+  for (const p of state.programs) {
+    const d = (p.days || []).find((x) => x.id === dayId);
+    if (d) { foundDay = d; break; }
+  }
+  if (!foundDay) return;
+
+  state.loggerProgramDayId = foundDay.id;
+  document.getElementById("w-title").value = foundDay.name;
+  state.loggerExercises = (foundDay.exercises || []).map((ex) => {
+    const count = Math.max(1, ex.target_sets || 3);
+    const repNum = parseInt(String(ex.target_reps || "8").split("-")[0], 10) || 8;
+    const sets = [];
+    for (let i = 0; i < count; i++) {
+      sets.push({ weight_kg: ex.target_weight || 0, reps: repNum, rpe: 8.5, completed: false, is_warmup: false });
+    }
+    return {
+      exercise_id: ex.exercise_id,
+      exercise_name_ru: ex.exercise_name_ru,
+      exercise_name_en: ex.exercise_name_en || "",
+      rest_sec: ex.rest_sec || 120,
+      sets,
+    };
+  });
+  switchView("journal");
+  renderLoggerExercises();
+  // Fetch smart AI suggestions for each exercise in parallel
+  state.loggerExercises.forEach((exObj) => fetchLastExerciseHint(exObj));
+  toast(`⚡ Загружен план: ${foundDay.name} (подтягиваю ИИ-веса...)`);
+}
+
+function loadSelectedProgramDay() {
+  const id = parseInt(document.getElementById("logger-program-select").value, 10);
+  if (!id) { toast("Выберите день программы из списка"); return; }
+  startProgramDayInJournal(id);
+}
+
+function addExerciseToLogger(ex) {
+  const exObj = {
+    exercise_id: ex.id,
+    exercise_name_ru: ex.name_ru,
+    exercise_name_en: ex.name_en,
+    rest_sec: 120,
+    sets: [
+      { weight_kg: 0, reps: 10, rpe: 8.0, completed: false, is_warmup: false },
+      { weight_kg: 0, reps: 10, rpe: 8.5, completed: false, is_warmup: false },
+      { weight_kg: 0, reps: 10, rpe: 9.0, completed: false, is_warmup: false },
+    ],
+  };
+  state.loggerExercises.push(exObj);
+  renderLoggerExercises();
+  fetchLastExerciseHint(exObj);
+}
+
+function applyAITargetToEx(eIdx) {
+  const ex = state.loggerExercises[eIdx];
+  if (!ex || !ex.ai_target) return;
+  ex.sets.forEach((s) => {
+    if (!s.is_warmup) {
+      s.weight_kg = ex.ai_target.weight_kg;
+      s.reps = ex.ai_target.reps;
+    }
+  });
+  renderLoggerExercises();
+  toast(`⚡ Применена ИИ-цель: ${ex.ai_target.weight_kg} кг × ${ex.ai_target.reps}`);
+}
+
+function addWarmupSets(eIdx) {
+  const ex = state.loggerExercises[eIdx];
+  const workSet = ex.sets.find((s) => !s.is_warmup && s.weight_kg > 0);
+  const workWt = workSet ? workSet.weight_kg : (ex.ai_target ? ex.ai_target.weight_kg : 40);
+  const w1 = Math.max(0, Math.round((workWt * 0.5) / 2.5) * 2.5);
+  const w2 = Math.max(0, Math.round((workWt * 0.75) / 2.5) * 2.5);
+  ex.sets.unshift(
+    { weight_kg: w1, reps: 8, rpe: 6.0, completed: false, is_warmup: true },
+    { weight_kg: w2, reps: 4, rpe: 7.0, completed: false, is_warmup: true }
+  );
+  renderLoggerExercises();
+  toast(`🔥 Добавлена разминка: ${w1} кг×8 и ${w2} кг×4`);
+}
+
+function stepWeight(eIdx, sIdx, delta) {
+  const s = state.loggerExercises[eIdx].sets[sIdx];
+  s.weight_kg = Math.max(0, Math.round(((parseFloat(s.weight_kg) || 0) + delta) * 10) / 10);
+  renderLoggerExercises();
+}
+
+function toggleSetDone(eIdx, sIdx) {
+  const ex = state.loggerExercises[eIdx];
+  const s = ex.sets[sIdx];
+  s.completed = !s.completed;
+  renderLoggerExercises();
+  if (s.completed) {
+    startRestTimerAuto(s.is_warmup ? 60 : (ex.rest_sec || 120));
+  }
+}
+
+function renderLoggerExercises() {
+  saveDraft();
+  const box = document.getElementById("logger-exercises-list");
+  if (!state.loggerExercises.length) {
+    box.innerHTML = `
+      <div style="text-align:center;padding:28px;border:1px dashed var(--border-light);border-radius:12px;color:var(--text-muted);">
+        Нажмите <strong>«+ Добавить упражнение»</strong> или выберите готовый день из программы выше.
+      </div>
+    `;
+    updateLoggerSummary();
+    return;
+  }
+
+  box.innerHTML = state.loggerExercises.map((ex, eIdx) => {
+    const lastStr = ex.last_sets && ex.last_sets.length
+      ? `Прошлый раз: <strong>${ex.last_sets[0].weight_kg} кг × ${ex.last_sets[0].reps}</strong>`
+      : "";
+    const aiStr = ex.ai_target
+      ? `ИИ советует: <strong style="color:var(--accent);">${ex.ai_target.weight_kg} кг × ${ex.ai_target.reps}</strong>`
+      : "";
+    const hintHtml = (lastStr || aiStr) ? `
+      <div class="ai-hint-bar">
+        <div>🧠 ${[lastStr, aiStr].filter(Boolean).join(" &nbsp;·&nbsp; ")}</div>
+        ${ex.ai_target ? `<button class="btn btn-sm btn-cyan" onclick="applyAITargetToEx(${eIdx})">⚡ Применить ИИ-вес</button>` : ""}
+      </div>
+    ` : "";
+
+    return `
+    <div class="logger-ex-card">
+      <div class="row" style="justify-content:space-between;">
+        <div>
+          <span style="font-weight:800;font-size:15px;">${esc(ex.exercise_name_ru)}</span>
+          <span style="font-size:12px;color:var(--text-dim);margin-left:8px;">${esc(ex.exercise_name_en)}</span>
+        </div>
+        <div class="row">
+          ${ex.exercise_id ? `<button class="btn btn-sm btn-cyan" onclick="openTechModal('${esc(ex.exercise_id)}')">🎬 2D Техника</button>` : ""}
+          <button class="btn btn-sm" onclick="addWarmupSets(${eIdx})">🔥 + Разминка</button>
+          <button class="btn btn-sm" onclick="addSetToLogger(${eIdx})">+ Подход</button>
+          <button class="btn btn-sm btn-danger" onclick="removeLoggerEx(${eIdx})">✕</button>
+        </div>
+      </div>
+      ${hintHtml}
+
+      <table class="set-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Вес (кг)</th>
+            <th>Повт.</th>
+            <th>RPE</th>
+            <th>1ПМ</th>
+            <th>Готово</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${ex.sets.map((s, sIdx) => {
+            const est = s.is_warmup ? 0 : calcLocal1RM(s.weight_kg, s.reps, s.rpe);
+            const rowCls = [s.completed ? "set-done" : "", s.is_warmup ? "set-warmup" : ""].join(" ");
+            return `
+              <tr class="${rowCls}">
+                <td style="font-weight:700;color:${s.is_warmup ? "var(--amber)" : "var(--text-dim)"};">${s.is_warmup ? "W" : sIdx + 1}</td>
+                <td>
+                  <div class="row" style="gap:3px;flex-wrap:nowrap;">
+                    <button class="step-btn" onclick="stepWeight(${eIdx},${sIdx},-2.5)">-2.5</button>
+                    <input type="number" step="0.5" min="0" value="${s.weight_kg}" oninput="updateLoggerSet(${eIdx},${sIdx},'weight_kg',this.value)" />
+                    <button class="step-btn" onclick="stepWeight(${eIdx},${sIdx},2.5)">+2.5</button>
+                  </div>
+                </td>
+                <td><input type="number" min="0" value="${s.reps}" oninput="updateLoggerSet(${eIdx},${sIdx},'reps',this.value)" /></td>
+                <td><input type="number" step="0.5" min="5" max="10" value="${s.rpe}" oninput="updateLoggerSet(${eIdx},${sIdx},'rpe',this.value)" /></td>
+                <td id="est-${eIdx}-${sIdx}" style="font-weight:700;color:var(--accent);">${est > 0 ? est + " кг" : (s.is_warmup ? "разм." : "—")}</td>
+                <td><button class="btn-check ${s.completed ? "done" : ""}" onclick="toggleSetDone(${eIdx},${sIdx})" title="Отметить подход и запустить таймер отдыха">✓</button></td>
+                <td><button class="btn btn-sm btn-danger" onclick="removeLoggerSet(${eIdx},${sIdx})">×</button></td>
+              </tr>
+            `;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+  }).join("");
+  updateLoggerSummary();
+}
+
+function updateLoggerSet(eIdx, sIdx, field, val) {
+  const s = state.loggerExercises[eIdx].sets[sIdx];
+  s[field] = parseFloat(val) || 0;
+  const est = s.is_warmup ? 0 : calcLocal1RM(s.weight_kg, s.reps, s.rpe);
+  const cell = document.getElementById(`est-${eIdx}-${sIdx}`);
+  if (cell) cell.textContent = est > 0 ? `${est} кг` : (s.is_warmup ? "разм." : "—");
+  updateLoggerSummary();
+  saveDraft();
+}
+
+function addSetToLogger(eIdx) {
+  const sets = state.loggerExercises[eIdx].sets;
+  const last = sets[sets.length - 1] || { weight_kg: 0, reps: 10, rpe: 8.5 };
+  sets.push({ weight_kg: last.weight_kg, reps: last.reps, rpe: last.rpe, completed: false, is_warmup: false });
+  renderLoggerExercises();
+}
+
+function removeLoggerSet(eIdx, sIdx) {
+  state.loggerExercises[eIdx].sets.splice(sIdx, 1);
+  renderLoggerExercises();
+}
+
+function removeLoggerEx(eIdx) {
+  state.loggerExercises.splice(eIdx, 1);
+  renderLoggerExercises();
+}
+
+function clearLogger() {
+  state.loggerExercises = [];
+  state.loggerProgramDayId = null;
+  document.getElementById("w-notes").value = "";
+  localStorage.removeItem(DRAFT_KEY);
+  renderLoggerExercises();
+}
+
+function updateLoggerSummary() {
+  let setsCount = 0, vol = 0;
+  state.loggerExercises.forEach((ex) => {
+    ex.sets.forEach((s) => {
+      if (s.reps > 0 && !s.is_warmup) {
+        setsCount++;
+        vol += (s.weight_kg || 0) * (s.reps || 0);
+      }
+    });
+  });
+  document.getElementById("logger-summary").textContent = `Рабочих подходов: ${setsCount} · Тоннаж: ${Math.round(vol).toLocaleString("ru-RU")} кг (черновик автосохранён)`;
+}
+
+async function saveWorkout() {
+  const sets = [];
+  state.loggerExercises.forEach((ex) => {
+    ex.sets.forEach((s, idx) => {
+      if ((s.reps || 0) > 0) {
+        sets.push({
+          exercise_id: ex.exercise_id,
+          exercise_name_ru: ex.exercise_name_ru,
+          exercise_name_en: ex.exercise_name_en,
+          set_number: idx + 1,
+          weight_kg: parseFloat(s.weight_kg) || 0,
+          reps: parseInt(s.reps, 10) || 0,
+          rpe: parseFloat(s.rpe) || 8.5,
+          is_warmup: !!s.is_warmup,
+          completed: true,
+        });
+      }
+    });
+  });
+
+  if (!sets.length) {
+    toast("Добавьте хотя бы один выполненный подход!");
+    return;
+  }
+
+  await api("/api/workouts", {
+    method: "POST",
+    body: JSON.stringify({
+      title: document.getElementById("w-title").value || "Тренировка",
+      date: document.getElementById("w-date").value,
+      duration_min: parseInt(document.getElementById("w-duration").value, 10) || 60,
+      mood_rpe: parseFloat(document.getElementById("w-mood").value) || 8.0,
+      notes: document.getElementById("w-notes").value,
+      program_day_id: state.loggerProgramDayId,
+      sets,
+    }),
+  });
+
+  toast("✅ Тренировка сохранена! ИИ пересчитал ваши силовые.");
+  clearLogger();
+  loadWorkoutsHistory();
+}
+
+async function loadWorkoutsHistory() {
+  const list = await api("/api/workouts");
+  state.workouts = list;
+  document.getElementById("history-count-pill").textContent = `${list.length} записей`;
+  const box = document.getElementById("workout-history-list");
+  if (!list.length) {
+    box.innerHTML = `<div style="color:var(--text-dim);">История тренировок пока пуста</div>`;
+    return;
+  }
+
+  box.innerHTML = list.map((w) => {
+    // Group sets by exercise
+    const grouped = {};
+    (w.sets || []).forEach((s) => {
+      const k = s.exercise_name_ru;
+      if (!grouped[k]) grouped[k] = [];
+      grouped[k].push(s);
+    });
+    const exRows = Object.entries(grouped).map(([name, sets]) => {
+      const setStr = sets.map((s) => `${s.weight_kg}кг×${s.reps} <span style="color:var(--text-dim)">(RPE ${s.rpe})</span>`).join(" &nbsp;|&nbsp; ");
+      const best1rm = Math.max(...sets.map((s) => s.est_1rm || 0));
+      return `
+        <div style="padding:6px 0;border-bottom:1px solid rgba(35,45,66,0.5);font-size:13px;">
+          <div class="row" style="justify-content:space-between;">
+            <strong>${esc(name)}</strong>
+            ${best1rm > 0 ? `<span class="pill pill-green">1ПМ: ${best1rm} кг</span>` : ""}
+          </div>
+          <div style="color:var(--text-muted);margin-top:3px;">${setStr}</div>
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <div class="logger-ex-card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+          <div>
+            <span style="font-weight:800;font-size:15px;">${esc(w.title)}</span>
+            <span class="pill" style="margin-left:8px;">📅 ${esc(w.date)}</span>
+            <span class="pill pill-cyan" style="margin-left:4px;">${Math.round(w.total_volume)} кг тоннаж</span>
+          </div>
+          <button class="btn btn-sm btn-danger" onclick="deleteWorkout(${w.id})">Удалить</button>
+        </div>
+        ${w.notes ? `<div style="font-size:12.5px;color:var(--amber);margin-bottom:8px;">📝 ${esc(w.notes)}</div>` : ""}
+        ${exRows}
+      </div>
+    `;
+  }).join("");
+}
+
+async function deleteWorkout(id) {
+  if (!confirm("Удалить эту запись тренировки?")) return;
+  await api(`/api/workouts/${id}`, { method: "DELETE" });
+  toast("Запись удалена");
+  loadWorkoutsHistory();
+}
+
+// ---------------- PROGRAMS ----------------
+async function loadPrograms() {
+  state.programs = await api("/api/programs");
+  const box = document.getElementById("programs-container");
+  if (!state.programs.length) {
+    box.innerHTML = `<div class="card" style="text-align:center;color:var(--text-muted);">У вас пока нет программ. Создайте первую!</div>`;
+    return;
+  }
+
+  box.innerHTML = state.programs.map((p) => `
+    <div class="card mb-12">
+      <div class="row" style="justify-content:space-between;align-items:flex-start;">
+        <div>
+          <h2 style="font-size:19px;font-weight:800;">${esc(p.name)}</h2>
+          <div style="font-size:13px;color:var(--text-muted);margin-top:2px;">${esc(p.description || "Персональная программа тренировок")}</div>
+        </div>
+        <div class="row">
+          <button class="btn btn-sm btn-cyan" onclick="addDayToProgram(${p.id})">+ Добавить день</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteProgram(${p.id})">Удалить программу</button>
+        </div>
+      </div>
+
+      <div class="grid-3 mt-18">
+        ${(p.days || []).map((d) => `
+          <div style="background:var(--bg-elev);border:1px solid var(--border);border-radius:12px;padding:15px;display:flex;flex-direction:column;">
+            <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+              <div style="font-weight:800;font-size:14.5px;">${esc(d.name)}</div>
+              <button class="btn btn-sm btn-danger" onclick="deleteProgramDay(${d.id})">×</button>
+            </div>
+            <div style="flex:1;">
+              ${(d.exercises || []).length ? d.exercises.map((ex) => `
+                <div style="padding:7px 0;border-bottom:1px solid var(--border);font-size:13px;">
+                  <div class="row" style="justify-content:space-between;">
+                    <span style="font-weight:600;cursor:pointer;color:var(--text);" onclick="openTechModal('${esc(ex.exercise_id)}')">${esc(ex.exercise_name_ru)}</span>
+                    <button style="background:none;border:none;color:var(--text-dim);cursor:pointer;" onclick="deleteProgramExercise(${ex.id})">✕</button>
+                  </div>
+                  <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+                    ${ex.target_sets} × ${esc(ex.target_reps)} ${ex.target_weight > 0 ? `· <strong>${ex.target_weight} кг</strong>` : ""} · отдых ${ex.rest_sec}с
+                  </div>
+                </div>
+              `).join("") : `<div style="font-size:12.5px;color:var(--text-dim);padding:12px 0;">Нет упражнений</div>`}
+            </div>
+            <div class="row mt-12" style="justify-content:space-between;">
+              <button class="btn btn-sm" onclick="openExercisePicker({type:'program_day', dayId:${d.id}})">+ Упражнение</button>
+              <button class="btn btn-sm btn-primary" onclick="startProgramDayInJournal(${d.id})">▶ Начать</button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `).join("");
+}
+
+function openNewProgramModal() {
+  document.getElementById("np-name").value = "";
+  document.getElementById("np-desc").value = "";
+  document.getElementById("program-modal").classList.add("open");
+}
+
+function openAIProgramModal() {
+  document.getElementById("ai-program-modal").classList.add("open");
+}
+
+async function generateAIProgram() {
+  const goal = document.getElementById("aip-goal").value;
+  const days_per_week = parseInt(document.getElementById("aip-days").value, 10) || 3;
+  const equipment = document.getElementById("aip-equip").value;
+  const res = await api("/api/ai/generate-program", {
+    method: "POST",
+    body: JSON.stringify({ goal, days_per_week, equipment }),
+  });
+  closeModal("ai-program-modal");
+  toast(`⚡ Создана ИИ-программа: ${res.name}`);
+  loadPrograms();
+}
+
+async function createProgram() {
+  const name = document.getElementById("np-name").value.trim();
+  if (!name) { toast("Введите название программы"); return; }
+  const daysCount = Math.max(1, Math.min(7, parseInt(document.getElementById("np-days").value, 10) || 3));
+  const days = [];
+  for (let i = 1; i <= daysCount; i++) {
+    days.push({ name: `День ${i}`, focus: "Силовая", exercises: [] });
+  }
+  await api("/api/programs", {
+    method: "POST",
+    body: JSON.stringify({
+      name,
+      description: document.getElementById("np-desc").value.trim(),
+      days_per_week: daysCount,
+      days,
+    }),
+  });
+  closeModal("program-modal");
+  toast("Программа создана!");
+  loadPrograms();
+}
+
+async function addDayToProgram(progId) {
+  const name = prompt("Название тренировочного дня:", "Новый день");
+  if (!name) return;
+  await api(`/api/programs/${progId}/days`, { method: "POST", body: JSON.stringify({ name }) });
+  loadPrograms();
+}
+
+async function deleteProgram(id) {
+  if (!confirm("Удалить программу целиком?")) return;
+  await api(`/api/programs/${id}`, { method: "DELETE" });
+  loadPrograms();
+}
+
+async function deleteProgramDay(id) {
+  if (!confirm("Удалить этот день из программы?")) return;
+  await api(`/api/days/${id}`, { method: "DELETE" });
+  loadPrograms();
+}
+
+async function deleteProgramExercise(id) {
+  await api(`/api/program-exercises/${id}`, { method: "DELETE" });
+  loadPrograms();
+}
+
+// ---------------- AI STRENGTH LAB ----------------
+async function loadProfile() {
+  const p = await api("/api/profile");
+  state.profile = p;
+  document.getElementById("prof-name").value = p.name || "";
+  document.getElementById("prof-sex").value = p.sex || "male";
+  document.getElementById("prof-bw").value = p.bodyweight_kg || 78;
+  document.getElementById("prof-goal").value = p.goal || "";
+  document.getElementById("prof-gemini").value = p.gemini_api_key || "";
+  document.getElementById("ai-chat-mode").textContent = p.gemini_api_key ? "Gemini AI + Локальный" : "Локальный ИИ";
+}
+
+async function saveProfile() {
+  await api("/api/profile", {
+    method: "POST",
+    body: JSON.stringify({
+      name: document.getElementById("prof-name").value || "Атлет",
+      sex: document.getElementById("prof-sex").value,
+      bodyweight_kg: parseFloat(document.getElementById("prof-bw").value) || 78,
+      goal: document.getElementById("prof-goal").value,
+      gemini_api_key: document.getElementById("prof-gemini").value.trim(),
+    }),
+  });
+  toast("✅ Профиль обновлён");
+  loadProfile();
+  loadAIStrength();
+}
+
+async function runQuick1RM() {
+  const wt = parseFloat(document.getElementById("calc-wt").value) || 0;
+  const reps = parseInt(document.getElementById("calc-reps").value, 10) || 0;
+  const rpe = parseFloat(document.getElementById("calc-rpe").value) || 10;
+  const res = await api("/api/ai/calc1rm", {
+    method: "POST",
+    body: JSON.stringify({ weight_kg: wt, reps, rpe }),
+  });
+
+  const box = document.getElementById("calc-result");
+  if (!res.est_1rm) {
+    box.innerHTML = `<div style="color:var(--text-dim);">Введите вес и повторения</div>`;
+    return;
+  }
+  const rm = res.rep_maxes;
+  box.innerHTML = `
+    <div class="row" style="justify-content:space-between;background:var(--bg-elev);padding:12px 14px;border-radius:10px;border:1px solid var(--border);">
+      <div>
+        <div style="font-size:12px;color:var(--text-muted);">Точный расчётный 1ПМ (ансамбль)</div>
+        <div style="font-size:28px;font-weight:900;color:var(--accent);">${res.est_1rm} кг</div>
+      </div>
+      <div style="text-align:right;">
+        <span class="pill pill-cyan">Точность: ${res.confidence}%</span>
+        <div style="font-size:11px;color:var(--text-dim);margin-top:4px;">Эфф. повт. с RPE: ${res.effective_reps}</div>
+      </div>
+    </div>
+    <div class="row mt-12" style="gap:6px;">
+      ${[1, 3, 5, 8, 10, 12, 15].map((r) => `
+        <div style="flex:1;min-width:62px;background:#0d121d;border:1px solid var(--border);border-radius:8px;padding:7px 4px;text-align:center;">
+          <div style="font-size:10px;color:var(--text-dim);">${r} ПМ</div>
+          <div style="font-weight:800;font-size:13px;">${rm[String(r)]}</div>
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
+async function loadAIStrength() {
+  const rep = await api("/api/ai/strength");
+  state.aiStrengthCache = rep;
+  document.getElementById("ai-dots-pill").textContent = `DOTS: ${rep.dots_score} · Сумма: ${rep.sbd_total} кг`;
+
+  const stdEl = document.getElementById("ai-standards-list");
+  if (!rep.standard_lifts.length) {
+    stdEl.innerHTML = `<div style="color:var(--text-dim);padding:20px 0;">Запишите базовые упражнения (жим лёжа, присед, становая, армейский жим, тяга в наклоне), чтобы увидеть стандарты силы.</div>`;
+  } else {
+    stdEl.innerHTML = rep.standard_lifts.map((s) => `
+      <div style="margin-bottom:14px;">
+        <div class="row" style="justify-content:space-between;margin-bottom:5px;">
+          <span style="font-weight:700;font-size:14px;">${esc(s.label)} — <span class="text-accent">${s.est_1rm} кг</span></span>
+          <span class="pill pill-cyan">${esc(s.level)} (${s.ratio_bw}×BW)</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${s.progress_to_next}%"></div></div>
+        <div style="font-size:11.5px;color:var(--text-dim);margin-top:4px;">Следующий уровень: ${s.next_weight_kg} кг (${s.next_ratio_bw}× веса тела)</div>
+      </div>
+    `).join("");
+  }
+
+  const tbody = document.getElementById("ai-exercises-tbody");
+  if (!rep.exercises.length) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-dim);padding:24px;">Пока нет записанных подходов с весом</td></tr>`;
+  } else {
+    const statusMap = {
+      progressing: ["pill-green", "Прогресс ↑"],
+      ready: ["pill-cyan", "Готов к росту"],
+      plateau: ["pill-amber", "Плато"],
+      near_limit: ["pill-red", "На пределе"],
+      stable: ["pill", "Стабильно"],
+    };
+    tbody.innerHTML = rep.exercises.map((e, idx) => {
+      const [cls, lbl] = statusMap[e.status] || statusMap.stable;
+      const rm = e.rep_maxes || {};
+      return `
+        <tr style="cursor:pointer;" onclick="openExerciseProgressModal(${idx})" title="Нажмите, чтобы открыть график прогресса 1ПМ">
+          <td>
+            <div style="font-weight:700;color:var(--text);">${esc(e.name_ru)} <span style="font-size:11px;color:var(--cyan);">📈</span></div>
+            <div style="font-size:11px;color:var(--text-dim);">Сессий: ${e.sessions_count} · ${e.ratio_bw}×BW</div>
+          </td>
+          <td>
+            <div style="font-weight:800;font-size:15px;color:var(--accent);">${e.all_time_1rm} кг</div>
+            <div style="font-size:11px;color:var(--text-dim);">Точность ${e.confidence}%</div>
+          </td>
+          <td>${e.last_weight} кг × ${e.last_reps}<br><span style="font-size:11px;color:var(--text-dim);">RPE ${e.last_rpe}</span></td>
+          <td style="font-size:12.5px;color:var(--text-muted);">${rm["5"] || "—"} / ${rm["8"] || "—"} / ${rm["12"] || "—"} кг</td>
+          <td><span class="pill ${cls}">${lbl}</span></td>
+          <td style="max-width:290px;">
+            <div style="font-weight:700;color:var(--cyan);">${e.next_target.weight_kg} кг × ${e.next_target.reps}</div>
+            <div style="font-size:12px;color:var(--text-muted);">${esc(e.recommendation)}</div>
+          </td>
+        </tr>
+      `;
+    }).join("");
+  }
+}
+
+async function askAI(text) {
+  document.getElementById("ai-chat-input").value = text;
+  sendAIChat();
+}
+
+async function sendAIChat() {
+  const inp = document.getElementById("ai-chat-input");
+  const q = inp.value.trim();
+  if (!q) return;
+  inp.value = "";
+
+  const box = document.getElementById("ai-chat-messages");
+  box.innerHTML += `<div class="chat-msg user">${esc(q)}</div>`;
+  const thinking = document.createElement("div");
+  thinking.className = "chat-msg ai";
+  thinking.textContent = "Анализирую ваши силовые...";
+  box.appendChild(thinking);
+  box.scrollTop = box.scrollHeight;
+
+  try {
+    const res = await api("/api/ai/chat", {
+      method: "POST",
+      body: JSON.stringify({ question: q }),
+    });
+    thinking.innerHTML = esc(res.reply).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+  } catch (err) {
+    thinking.textContent = "Ошибка соединения с ИИ-сервером.";
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+// ---------------- 2D TECHNIQUE LIBRARY (1324+ EXERCISES) ----------------
+async function initLibraryFilters() {
+  const f = await api("/api/exercises/filters");
+  document.getElementById("nav-ex-count").textContent = f.total;
+  const bpSel = document.getElementById("lib-bodypart");
+  f.body_parts.forEach((b) => {
+    const o = document.createElement("option");
+    o.value = b.id;
+    o.textContent = b.label;
+    bpSel.appendChild(o);
+  });
+  const eqSel = document.getElementById("lib-equipment");
+  f.equipments.forEach((e) => {
+    const o = document.createElement("option");
+    o.value = e.id;
+    o.textContent = e.label;
+    eqSel.appendChild(o);
+  });
+}
+
+let libTimer = null;
+function debouncedLibrarySearch() {
+  clearTimeout(libTimer);
+  libTimer = setTimeout(() => loadLibrary(true), 220);
+}
+
+async function loadLibrary(reset = false) {
+  if (reset) {
+    state.libOffset = 0;
+    state.libItems = [];
+  }
+  const q = encodeURIComponent(document.getElementById("lib-search").value.trim());
+  const bp = encodeURIComponent(document.getElementById("lib-bodypart").value);
+  const eq = encodeURIComponent(document.getElementById("lib-equipment").value);
+
+  const data = await api(`/api/exercises?q=${q}&body_part=${bp}&equipment=${eq}&limit=24&offset=${state.libOffset}`);
+  state.libTotal = data.total;
+  state.libItems = state.libItems.concat(data.items);
+  state.libOffset += data.items.length;
+
+  document.getElementById("lib-count-pill").textContent = `Найдено: ${data.total}`;
+  renderLibraryGrid();
+}
+
+function loadMoreLibrary() {
+  loadLibrary(false);
+}
+
+function renderLibraryGrid() {
+  const grid = document.getElementById("lib-grid");
+  if (!state.libItems.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:40px;">Упражнения не найдены. Попробуйте другой запрос (например: жим, присед, спина, бицепс).</div>`;
+  } else {
+    grid.innerHTML = state.libItems.map((ex) => `
+      <div class="ex-card" onclick="openTechModal('${esc(ex.id)}')">
+        <div class="ex-thumb-wrap">
+          <span class="ex-2d-badge">2D GIF</span>
+          <img src="${esc(getMediaSrc(ex.gif_path))}" loading="lazy" alt="${esc(ex.name_ru)}" />
+        </div>
+        <div class="ex-body">
+          <div class="ex-name">${esc(ex.name_ru)}</div>
+          <div class="ex-name-en">${esc(ex.name_en)}</div>
+          <div class="ex-tags">
+            <span class="pill pill-green">${esc(ex.target_ru)}</span>
+            <span class="pill">${esc(ex.equipment_ru)}</span>
+          </div>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  const moreBtn = document.getElementById("lib-load-more");
+  moreBtn.classList.toggle("hidden", state.libItems.length >= state.libTotal);
+}
+
+async function openTechModal(exId) {
+  const ex = await api(`/api/exercises/${encodeURIComponent(exId)}`);
+  state.activeTechExercise = ex;
+
+  document.getElementById("tm-title").textContent = ex.name_ru;
+  document.getElementById("tm-subtitle").textContent = ex.name_en;
+  document.getElementById("tm-pills").innerHTML = `
+    <span class="pill pill-green">🎯 ${esc(ex.target_ru)}</span>
+    <span class="pill pill-cyan">💪 ${esc(ex.body_part_ru)}</span>
+    <span class="pill">🏋️ ${esc(ex.equipment_ru)}</span>
+  `;
+  document.getElementById("tm-gif").src = getMediaSrc(ex.gif_path);
+  document.getElementById("tm-feel").textContent = ex.feel_ru;
+  document.getElementById("tm-steps").innerHTML = (ex.steps_ru || []).map((s) => `<li>${esc(s)}</li>`).join("");
+  document.getElementById("tm-mistakes").innerHTML = (ex.mistakes_ru || []).map((m) => `<li>${esc(m)}</li>`).join("");
+  document.getElementById("tm-breathing").textContent = ex.breathing_ru;
+
+  document.getElementById("tm-add-journal-btn").onclick = () => {
+    addExerciseToLogger(ex);
+    closeModal("tech-modal");
+    switchView("journal");
+    toast(`Добавлено в дневник: ${ex.name_ru}`);
+  };
+
+  document.getElementById("tm-add-program-btn").onclick = async () => {
+    const progs = await api("/api/programs");
+    if (!progs.length || !progs[0].days.length) {
+      toast("Сначала создайте программу во вкладке «Мои программы»");
+      return;
+    }
+    const dayOptions = [];
+    progs.forEach((p) => p.days.forEach((d) => dayOptions.push({ id: d.id, label: `${p.name} — ${d.name}` })));
+    const listText = dayOptions.map((d, i) => `${i + 1}. ${d.label}`).join("\n");
+    const pick = prompt(`Введите номер дня программы:\n${listText}`, "1");
+    const idx = parseInt(pick, 10) - 1;
+    if (isNaN(idx) || !dayOptions[idx]) return;
+    await api(`/api/days/${dayOptions[idx].id}/exercises`, {
+      method: "POST",
+      body: JSON.stringify({
+        exercise_id: ex.id,
+        exercise_name_ru: ex.name_ru,
+        exercise_name_en: ex.name_en,
+        target_sets: 3,
+        target_reps: "8-12",
+        target_weight: 0,
+        rest_sec: 120,
+      }),
+    });
+    closeModal("tech-modal");
+    toast(`Добавлено в «${dayOptions[idx].label}»`);
+    if (state.view === "programs") loadPrograms();
+  };
+
+  document.getElementById("tech-modal").classList.add("open");
+}
+
+// ---------------- EXERCISE PICKER MODAL ----------------
+function openExercisePicker(context) {
+  state.pickerContext = context;
+  document.getElementById("picker-search").value = "";
+  document.getElementById("picker-modal").classList.add("open");
+  searchPicker();
+}
+
+let pickerTimer = null;
+function debouncedPickerSearch() {
+  clearTimeout(pickerTimer);
+  pickerTimer = setTimeout(searchPicker, 200);
+}
+
+async function searchPicker() {
+  const q = encodeURIComponent(document.getElementById("picker-search").value.trim());
+  const data = await api(`/api/exercises?q=${q}&limit=25`);
+  const box = document.getElementById("picker-results");
+  box.innerHTML = data.items.map((ex) => `
+    <div class="row" style="justify-content:space-between;background:var(--bg-elev);border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
+      <div class="row" style="flex:1;min-width:200px;">
+        <img src="${esc(getMediaSrc(ex.image_path))}" style="width:46px;height:46px;object-fit:contain;background:#fff;border-radius:7px;" loading="lazy" />
+        <div>
+          <div style="font-weight:700;font-size:13.5px;">${esc(ex.name_ru)}</div>
+          <div style="font-size:11.5px;color:var(--text-dim);">${esc(ex.target_ru)} · ${esc(ex.equipment_ru)}</div>
+        </div>
+      </div>
+      <div class="row">
+        <button class="btn btn-sm btn-cyan" onclick="openTechModal('${esc(ex.id)}')">2D</button>
+        <button class="btn btn-sm btn-primary" onclick='pickExercise(${JSON.stringify({id: ex.id, name_ru: ex.name_ru, name_en: ex.name_en}).replace(/'/g, "&#39;")})'>Выбрать</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+async function pickExercise(ex) {
+  if (state.pickerContext === "logger") {
+    addExerciseToLogger(ex);
+    closeModal("picker-modal");
+    toast(`Добавлено: ${ex.name_ru}`);
+  } else if (state.pickerContext && state.pickerContext.type === "program_day") {
+    const sets = parseInt(prompt("Сколько подходов?", "3"), 10) || 3;
+    const reps = prompt("Сколько повторений? (например: 8-10)", "8-10") || "8-10";
+    const weight = parseFloat(prompt("Целевой рабочий вес (кг, 0 если свой вес):", "0")) || 0;
+    await api(`/api/days/${state.pickerContext.dayId}/exercises`, {
+      method: "POST",
+      body: JSON.stringify({
+        exercise_id: ex.id,
+        exercise_name_ru: ex.name_ru,
+        exercise_name_en: ex.name_en,
+        target_sets: sets,
+        target_reps: reps,
+        target_weight: weight,
+        rest_sec: 120,
+      }),
+    });
+    closeModal("picker-modal");
+    toast(`Добавлено в программу: ${ex.name_ru}`);
+    loadPrograms();
+  }
+}
+
+function openExerciseProgressModal(idx) {
+  const rep = state.aiStrengthCache;
+  if (!rep || !rep.exercises[idx]) return;
+  const ex = rep.exercises[idx];
+  document.getElementById("pm-title").textContent = `📈 Прогресс 1ПМ: ${ex.name_ru}`;
+  renderLineChart(
+    "pm-chart",
+    (ex.history || []).map((h) => ({ label: h.date.slice(5), value: h.best_1rm })),
+    "кг",
+    "#22c55e"
+  );
+  document.getElementById("pm-rec").innerHTML = `
+    <div style="font-weight:700;margin-bottom:4px;">🧠 ИИ-рекомендация на следующую тренировку: ${ex.next_target.weight_kg} кг × ${ex.next_target.reps}</div>
+    <div style="font-size:13px;color:var(--text-muted);">${esc(ex.recommendation)}</div>
+  `;
+  document.getElementById("progress-modal").classList.add("open");
+}
+
+// ---------------- INIT ----------------
+(async function init() {
+  document.getElementById("w-date").value = new Date().toISOString().slice(0, 10);
+  restoreDraft();
+  renderLoggerExercises();
+  await initLibraryFilters();
+  await loadDashboard();
+})();
