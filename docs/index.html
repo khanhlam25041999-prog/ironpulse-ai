@@ -228,13 +228,40 @@
         <div class="page-header">
           <div>
             <h1 class="page-title">📋 Мои программы тренировок</h1>
-            <p class="page-subtitle">Составьте свой план вручную или сгенерируйте готовую программу с ИИ-расчётом весов в 1 клик</p>
+            <p class="page-subtitle">Опишите нейросети в чате, что хотите, что нельзя и как удобнее — она предложит варианты, а вы выберете, что куда добавить</p>
           </div>
           <div class="row">
-            <button class="btn btn-cyan" onclick="openAIProgramModal()">⚡ Сгенерировать программу с ИИ</button>
+            <button class="btn btn-cyan" onclick="openAIProgramModal()">⚡ Быстрый шаблон</button>
             <button class="btn btn-primary" onclick="openNewProgramModal()">+ Создать вручную</button>
           </div>
         </div>
+
+        <!-- AI PROGRAM ARCHITECT CHAT -->
+        <div class="card mb-12" id="prog-ai-card">
+          <div class="card-title">
+            <span>🤖 ИИ-Конструктор программы (пишите свободно)</span>
+            <span class="pill pill-cyan">Предлагает 2–3 варианта на выбор</span>
+          </div>
+          <div class="row mb-12" style="gap:6px;">
+            <button class="btn btn-sm" onclick="sendProgPrompt('Сделай 2 варианта программы на массу 3 раза в неделю, акцент на грудь и спину, без нагрузки на поясницу')">Масса 3 дня (беречь поясницу)</button>
+            <button class="btn btn-sm" onclick="sendProgPrompt('Предложи 2 варианта на рельеф и похудение 4 дня в неделю по 45 минут, колени беречь')">Рельеф 4 дня (беречь колени)</button>
+            <button class="btn btn-sm" onclick="sendProgPrompt('Хочу тренироваться дома с гантелями 3 раза в неделю, акцент на плечи и руки, предложи варианты')">Дома с гантелями (плечи + руки)</button>
+          </div>
+          <div class="prog-chat-box" id="prog-chat-messages">
+            <div class="chat-msg ai">
+              Привет! Напиши своими словами: <strong>что хочешь накачать/исправить, сколько раз в неделю ходишь, что тебе нельзя делать (травмы/нелюбимые упражнения) и какой инвентарь есть</strong>.<br/><br/>
+              Я предложу тебе <strong>2–3 готовых варианта программ</strong>, и ты сможешь галочками выбрать нужные упражнения, перенести любое упражнение в другой день и сохранить идеальный план к себе!
+            </div>
+          </div>
+          <div class="row mt-12">
+            <input id="prog-chat-input" type="text" placeholder="Например: Хочу 3 дня в неделю, акцент на грудь и руки, становую нельзя из-за поясницы..." style="flex:1;" onkeydown="if(event.key==='Enter') sendProgChat()" />
+            <button class="btn btn-primary" id="prog-chat-send-btn" onclick="sendProgChat()">✨ Предложить варианты</button>
+          </div>
+
+          <!-- Interactive Variant Picker Container -->
+          <div id="prog-variants-stage" class="mt-18 hidden"></div>
+        </div>
+
         <div id="programs-container"></div>
       </section>
 
