@@ -640,32 +640,33 @@
           <input id="auth-displayname" type="text" placeholder="Например: Алекс" style="width:100%;" />
         </div>
         <div class="mb-12">
-          <label class="field-label">Логин (или email)</label>
-          <input id="auth-username" type="text" placeholder="Например: alex_fit" style="width:100%;" autocomplete="username" />
+          <label class="field-label">Email</label>
+          <input id="auth-username" type="email" placeholder="alex@gmail.com" style="width:100%;" autocomplete="email" />
         </div>
         <div class="mb-12">
           <label class="field-label">Пароль</label>
-          <input id="auth-password" type="password" placeholder="Минимум 4 символа" style="width:100%;" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAuth()" />
+          <input id="auth-password" type="password" placeholder="Минимум 6 символов" style="width:100%;" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAuth()" />
         </div>
         <div id="auth-error" style="color:var(--accent);font-size:12.5px;margin-bottom:10px;" class="hidden"></div>
-        <button class="btn btn-primary" id="auth-submit-btn" style="width:100%;" onclick="submitAuth()">Войти в аккаунт</button>
+        <button class="btn btn-primary" id="auth-submit-btn" style="width:100%;" onclick="submitAuth()">Войти в облачный аккаунт</button>
         <div style="font-size:11.5px;color:var(--text-dim);margin-top:10px;line-height:1.4;">
-          Все ваши тренировки, программы, вес тела и ИИ-силовые автоматически привязываются к вашему аккаунту и сохраняются на устройстве.
+          ☁️ Облачная синхронизация через <strong>Supabase</strong>: заходи со своего iPhone, Mac или любого другого телефона — все твои тренировки, программы и силовые подтянутся автоматически!
         </div>
       </div>
 
       <!-- Logged-in View -->
       <div id="auth-user-view" class="mt-12 hidden">
         <div class="insight-box success">
-          <div style="font-weight:800;font-size:15px;" id="auth-user-label">@user</div>
+          <div style="font-weight:800;font-size:15px;" id="auth-user-label">Атлет</div>
           <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">
-            ✅ Вы вошли в аккаунт. Все тренировки, программы и силовые сохраняются автоматически.
+            ☁️ Облако Supabase подключено — все тренировки, программы и силовые синхронизируются между всеми твоими устройствами автоматически.
           </div>
         </div>
         <div class="row mt-12" style="flex-direction:column;align-items:stretch;gap:8px;">
-          <button class="btn btn-cyan" onclick="exportAccountBackup()">📤 Скачать бэкап аккаунта (для переноса на другой телефон)</button>
+          <button class="btn btn-primary" onclick="syncCloudNow()">☁️ Синхронизировать с облаком сейчас</button>
+          <button class="btn btn-cyan" onclick="exportAccountBackup()">📤 Скачать резервный бэкап (.json)</button>
           <label class="btn" style="cursor:pointer;text-align:center;">
-            📥 Восстановить данные из бэкапа (.json)
+            📥 Загрузить бэкап (.json)
             <input type="file" accept=".json,application/json" class="hidden" onchange="importAccountBackup(event)" />
           </label>
           <button class="btn btn-danger mt-12" onclick="logoutAccount()">🚪 Выйти из аккаунта</button>
