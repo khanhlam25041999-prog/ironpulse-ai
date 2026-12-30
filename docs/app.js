@@ -1240,10 +1240,19 @@ function openExerciseProgressModal(idx) {
 // ---------------- CAMERA BODY FAT SCANNER ----------------
 let camStream = null;
 let capturedPhotoBase64 = null;
+let camFacingMode = "environment"; // rear camera by default, toggleable to "user"
 
 async function startBodyCamera() {
+  stopBodyCamera();
   try {
-    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: camFacingMode } },
+        audio: false,
+      });
+    } catch (_) {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
     const v = document.getElementById("cam-video");
     v.srcObject = camStream;
     v.classList.remove("hidden");
@@ -1251,8 +1260,20 @@ async function startBodyCamera() {
     document.getElementById("cam-placeholder").classList.add("hidden");
     document.getElementById("cam-snap-btn").classList.remove("hidden");
     document.getElementById("cam-stop-btn").classList.remove("hidden");
+    const flipBtn = document.getElementById("cam-flip-btn");
+    if (flipBtn) flipBtn.textContent = camFacingMode === "environment" ? "🔄 Переключить на Фронт" : "🔄 Переключить на Заднюю";
   } catch (e) {
     toast("Камера недоступна — загрузите фото кнопкой «📁 Загрузить фото»");
+  }
+}
+
+function flipBodyCamera() {
+  camFacingMode = camFacingMode === "environment" ? "user" : "environment";
+  toast(camFacingMode === "environment" ? "📷 Выбрана задняя камера" : "🤳 Выбрана фронтальная камера");
+  if (camStream) startBodyCamera();
+  else {
+    const flipBtn = document.getElementById("cam-flip-btn");
+    if (flipBtn) flipBtn.textContent = camFacingMode === "environment" ? "🔄 Сейчас: Задняя" : "🔄 Сейчас: Фронт";
   }
 }
 
@@ -1377,7 +1398,10 @@ async function analyzeBodyPhotoAI() {
       <div class="insight-box warning">
         <div style="font-weight:800;margin-bottom:4px;">🔑 Нужен Gemini API Key для анализа фото нейросетью</div>
         <div style="font-size:12.5px;color:var(--text-muted);">
-          Мы не рисуем «фейковые» цифры от балды. Чтобы нейросеть реально посмотрела ваше фото (видимый % жира, пропорции, осанку и отстающие мышцы), вставьте бесплатный ключ Gemini API во вкладке <strong>«🧠 ИИ-Силовые» → Профиль атлета</strong>. А точный расчёт справа (US Navy + FFMI) работает прямо сейчас без ключа!
+          Мы не рисуем «фейковые» цифры от балды. Чтобы нейросеть реально посмотрела ваше фото (видимый % жира, пропорции, осанку и отстающие мышцы):<br/>
+          1) Откройте <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:#ff4763;font-weight:700;text-decoration:underline;">Google AI Studio (бесплатный ключ) ↗</a> и нажмите <strong>Create API key</strong>.<br/>
+          2) Скопируйте ключ (<code>AIza...</code>) и вставьте его во вкладке <strong>«🧠 ИИ-Силовые» → Профиль атлета → Gemini API Key</strong> → Сохранить.<br/>
+          А точный расчёт справа (US Navy + FFMI) работает прямо сейчас без ключа!
         </div>
       </div>
     `;
@@ -1415,12 +1439,18 @@ function updateAuthUI() {
   const user = auth ? auth.getCurrentUser() : null;
   const sb = document.getElementById("sidebar-auth-btn");
   const db = document.getElementById("dash-auth-btn");
+  const tb = document.getElementById("top-auth-btn");
+  const pill = document.getElementById("top-cloud-pill");
   if (user) {
     if (sb) sb.textContent = `☁️ ${user.displayName}`;
     if (db) db.textContent = `☁️ ${user.displayName}`;
+    if (tb) tb.textContent = `👤 ${user.displayName} (Аккаунт)`;
+    if (pill) pill.textContent = "☁️ Синхронизировано";
   } else {
     if (sb) sb.textContent = "☁️ Войти / Регистрация";
     if (db) db.textContent = "☁️ Войти";
+    if (tb) tb.textContent = "☁️ Войти / Регистрация";
+    if (pill) pill.textContent = "Гость (локально)";
   }
 }
 
