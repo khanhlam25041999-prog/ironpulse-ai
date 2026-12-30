@@ -1407,9 +1407,108 @@ async function analyzeBodyPhotoAI() {
   }
 }
 
+// ---------------- ACCOUNT AUTH & BACKUP ----------------
+let authMode = "login";
+
+function updateAuthUI() {
+  const auth = window.IRONPULSE_AUTH;
+  const user = auth ? auth.getCurrentUser() : null;
+  const sb = document.getElementById("sidebar-auth-btn");
+  const db = document.getElementById("dash-auth-btn");
+  if (user) {
+    if (sb) sb.textContent = `👤 @${user.username}`;
+    if (db) db.textContent = `👤 @${user.username}`;
+  } else {
+    if (sb) sb.textContent = "👤 Войти / Регистрация";
+    if (db) db.textContent = "👤 Войти";
+  }
+}
+
+function setAuthMode(mode) {
+  authMode = mode;
+  document.getElementById("auth-tab-login").className = mode === "login" ? "btn btn-sm btn-primary" : "btn btn-sm";
+  document.getElementById("auth-tab-reg").className = mode === "register" ? "btn btn-sm btn-primary" : "btn btn-sm";
+  document.getElementById("auth-name-wrap").classList.toggle("hidden", mode !== "register");
+  document.getElementById("auth-submit-btn").textContent = mode === "register" ? "Создать аккаунт и войти" : "Войти в аккаунт";
+  document.getElementById("auth-error").classList.add("hidden");
+}
+
+function openAuthModal() {
+  const auth = window.IRONPULSE_AUTH;
+  const user = auth ? auth.getCurrentUser() : null;
+  document.getElementById("auth-error").classList.add("hidden");
+  if (user) {
+    document.getElementById("auth-guest-view").classList.add("hidden");
+    document.getElementById("auth-user-view").classList.remove("hidden");
+    document.getElementById("auth-user-label").textContent = `${user.displayName} (@${user.username})`;
+  } else {
+    document.getElementById("auth-guest-view").classList.remove("hidden");
+    document.getElementById("auth-user-view").classList.add("hidden");
+    setAuthMode("login");
+  }
+  document.getElementById("auth-modal").classList.add("open");
+}
+
+async function submitAuth() {
+  const auth = window.IRONPULSE_AUTH;
+  const errEl = document.getElementById("auth-error");
+  if (!auth) {
+    errEl.textContent = "Авторизация работает в публичной PWA-версии.";
+    errEl.classList.remove("hidden");
+    return;
+  }
+  const u = document.getElementById("auth-username").value;
+  const p = document.getElementById("auth-password").value;
+  const n = document.getElementById("auth-displayname").value;
+  try {
+    const res = authMode === "register" ? await auth.register(u, p, n) : await auth.login(u, p);
+    document.getElementById("auth-password").value = "";
+    closeModal("auth-modal");
+    updateAuthUI();
+    toast(`✅ Добро пожаловать, ${res.displayName}! Данные загружены.`);
+    switchView(state.view);
+  } catch (e) {
+    errEl.textContent = e.message || "Ошибка входа";
+    errEl.classList.remove("hidden");
+  }
+}
+
+function logoutAccount() {
+  if (window.IRONPULSE_AUTH) window.IRONPULSE_AUTH.logout();
+  closeModal("auth-modal");
+  updateAuthUI();
+  toast("Вы вышли из аккаунта");
+  switchView("dashboard");
+}
+
+function exportAccountBackup() {
+  if (window.IRONPULSE_AUTH) {
+    window.IRONPULSE_AUTH.exportBackup();
+    toast("📤 Файл бэкапа скачан!");
+  }
+}
+
+function importAccountBackup(ev) {
+  const file = ev.target.files?.[0];
+  if (!file || !window.IRONPULSE_AUTH) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      window.IRONPULSE_AUTH.importBackup(reader.result);
+      closeModal("auth-modal");
+      toast("✅ Данные аккаунта успешно восстановлены!");
+      switchView(state.view);
+    } catch (e) {
+      toast("❌ " + e.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
 // ---------------- INIT ----------------
 (async function init() {
   document.getElementById("w-date").value = new Date().toISOString().slice(0, 10);
+  updateAuthUI();
   restoreDraft();
   renderLoggerExercises();
   await initLibraryFilters();
