@@ -3,78 +3,190 @@
 
 (function () {
   const GITHUB_MEDIA_BASE = "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/";
-  const USERS_KEY = "ironpulse_users_v1";
-  const SESSION_KEY = "ironpulse_session_user_v1";
+  const SUPABASE_URL = "https://serusznduqgscwtujqai.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_FUpV18p_CWwhbUMq4vEXng_MHroJtD6";
+  const SB_SESSION_KEY = "ironpulse_sb_session_v1";
   const LEGACY_DB_KEY = "ironpulse_static_db_v1";
 
-  function getActiveUser() {
-    return localStorage.getItem(SESSION_KEY) || "";
+  function getSession() {
+    try { return JSON.parse(localStorage.getItem(SB_SESSION_KEY) || "null"); } catch (_) { return null; }
+  }
+  function setSession(sess) {
+    if (sess) localStorage.setItem(SB_SESSION_KEY, JSON.stringify(sess));
+    else localStorage.removeItem(SB_SESSION_KEY);
+  }
+  function getActiveUserId() {
+    return getSession()?.user?.id || "";
+  }
+  function getDBKeyForUser(uid) {
+    return uid ? `ironpulse_cloud_db_${uid}` : LEGACY_DB_KEY;
   }
 
-  function getDBKeyForUser(username) {
-    return username ? `ironpulse_db_user_${username}` : LEGACY_DB_KEY;
-  }
-
-  async function hashPass(password) {
-    const enc = new TextEncoder().encode("ironpulse_salt_v1:" + password);
-    if (window.crypto && crypto.subtle) {
-      const buf = await crypto.subtle.digest("SHA-256", enc);
-      return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  async function sbFetch(path, opts = {}, accessToken = null) {
+    const headers = {
+      apikey: SUPABASE_KEY,
+      "Content-Type": "application/json",
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...(opts.headers || {}),
+    };
+    const res = await fetch(`${SUPABASE_URL}${path}`, { ...opts, headers });
+    const text = await res.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch (_) {}
+    if (!res.ok) {
+      const msg = json?.msg || json?.error_description || json?.message || `Ошибка облака (${res.status})`;
+      throw new Error(msg);
     }
-    // Simple fallback hash for non-secure contexts
-    let h = 2166136261;
-    for (let i = 0; i < enc.length; i++) { h ^= enc[i]; h = Math.imul(h, 16777619); }
-    return (h >>> 0).toString(16);
+    return json;
   }
 
-  function loadUsersMap() {
-    try { return JSON.parse(localStorage.getItem(USERS_KEY) || "{}"); } catch (_) { return {}; }
+  async function ensureFreshToken() {
+    const sess = getSession();
+    if (!sess || !sess.access_token) return null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (sess.expires_at && sess.expires_at - nowSec < 120 && sess.refresh_token) {
+      try {
+        const refreshed = await sbFetch("/auth/v1/token?grant_type=refresh_token", {
+          method: "POST",
+          body: JSON.stringify({ refresh_token: sess.refresh_token }),
+        });
+        if (refreshed?.access_token) {
+          const next = {
+            access_token: refreshed.access_token,
+            refresh_token: refreshed.refresh_token,
+            expires_at: Math.floor(Date.now() / 1000) + (refreshed.expires_in || 3600),
+            user: refreshed.user || sess.user,
+          };
+          setSession(next);
+          return next.access_token;
+        }
+      } catch (_) {}
+    }
+    return sess.access_token;
   }
-  function saveUsersMap(map) {
-    localStorage.setItem(USERS_KEY, JSON.stringify(map));
+
+  let syncDebounceTimer = null;
+  async function pushVaultToCloud(dbObj) {
+    const sess = getSession();
+    if (!sess?.user?.id) return false;
+    const token = await ensureFreshToken();
+    if (!token) return false;
+    await sbFetch(
+      "/rest/v1/user_vault?on_conflict=user_id",
+      {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({
+          user_id: sess.user.id,
+          data: dbObj,
+          updated_at: new Date().toISOString(),
+        }),
+      },
+      token
+    );
+    window.IRONPULSE_LAST_SYNC = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    return true;
+  }
+
+  function scheduleCloudPush(dbObj) {
+    if (!getActiveUserId()) return;
+    clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = setTimeout(() => {
+      pushVaultToCloud(dbObj).catch(() => {});
+    }, 500);
+  }
+
+  async function pullVaultFromCloud() {
+    const sess = getSession();
+    if (!sess?.user?.id) return null;
+    const token = await ensureFreshToken();
+    if (!token) return null;
+    const rows = await sbFetch(
+      `/rest/v1/user_vault?user_id=eq.${encodeURIComponent(sess.user.id)}&select=data,updated_at`,
+      { method: "GET" },
+      token
+    );
+    if (Array.isArray(rows) && rows.length && rows[0].data && rows[0].data.profile) {
+      localStorage.setItem(getDBKeyForUser(sess.user.id), JSON.stringify(rows[0].data));
+      window.IRONPULSE_LAST_SYNC = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+      return rows[0].data;
+    }
+    // No cloud vault yet: upload current local/migrated DB to cloud
+    const local = loadDB();
+    await pushVaultToCloud(local);
+    return local;
   }
 
   window.IRONPULSE_AUTH = {
     getCurrentUser() {
-      const u = getActiveUser();
-      if (!u) return null;
-      const map = loadUsersMap();
-      return map[u] ? { username: u, displayName: map[u].displayName || u, createdAt: map[u].createdAt } : null;
+      const sess = getSession();
+      if (!sess?.user) return null;
+      const email = sess.user.email || "";
+      const displayName = sess.user.user_metadata?.display_name || email.split("@")[0] || "Атлет";
+      return { id: sess.user.id, username: email, displayName, cloud: true };
     },
-    async register(username, password, displayName = "") {
-      const clean = String(username || "").trim().toLowerCase().replace(/[^a-zа-яё0-9._@-]/gi, "");
-      if (clean.length < 3) throw new Error("Логин должен быть минимум 3 символа");
-      if (String(password || "").length < 4) throw new Error("Пароль должен быть минимум 4 символа");
-      const map = loadUsersMap();
-      if (map[clean]) throw new Error("Такой логин уже зарегистрирован. Нажмите «Войти».");
-      const passHash = await hashPass(password);
-      map[clean] = { passHash, displayName: (displayName || clean).trim(), createdAt: new Date().toISOString() };
-      saveUsersMap(map);
-      // Migrate guest data if this is the very first user on the device
-      const guestRaw = localStorage.getItem(LEGACY_DB_KEY);
-      const userDbKey = getDBKeyForUser(clean);
-      if (guestRaw && !localStorage.getItem(userDbKey)) {
-        const migrated = JSON.parse(guestRaw);
-        migrated.profile.name = displayName || clean;
-        localStorage.setItem(userDbKey, JSON.stringify(migrated));
-      } else if (!localStorage.getItem(userDbKey)) {
-        const fresh = seedDB(userDbKey, displayName || clean);
-        localStorage.setItem(userDbKey, JSON.stringify(fresh));
+    async register(email, password, displayName = "") {
+      const cleanEmail = String(email || "").trim().toLowerCase();
+      if (!cleanEmail.includes("@")) throw new Error("Введите корректный Email (например: alex@gmail.com)");
+      if (String(password || "").length < 6) throw new Error("Пароль должен быть минимум 6 символов");
+      const name = (displayName || cleanEmail.split("@")[0]).trim();
+      const data = await sbFetch("/auth/v1/signup", {
+        method: "POST",
+        body: JSON.stringify({
+          email: cleanEmail,
+          password,
+          data: { display_name: name },
+        }),
+      });
+      if (!data?.access_token) {
+        throw new Error("📩 Аккаунт создан! Подтвердите Email по ссылке из письма, затем нажмите «Войти».");
       }
-      localStorage.setItem(SESSION_KEY, clean);
+      setSession({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token,
+        expires_at: Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
+        user: data.user,
+      });
+      // Migrate guest data to new cloud user if available
+      const guestRaw = localStorage.getItem(LEGACY_DB_KEY);
+      const ukey = getDBKeyForUser(data.user.id);
+      if (guestRaw) {
+        const migrated = JSON.parse(guestRaw);
+        migrated.profile.name = name;
+        localStorage.setItem(ukey, JSON.stringify(migrated));
+      } else {
+        seedDB(ukey, name);
+      }
+      await pushVaultToCloud(loadDB());
       return this.getCurrentUser();
     },
-    async login(username, password) {
-      const clean = String(username || "").trim().toLowerCase().replace(/[^a-zа-яё0-9._@-]/gi, "");
-      const map = loadUsersMap();
-      if (!map[clean]) throw new Error("Аккаунт не найден. Проверьте логин или зарегистрируйтесь.");
-      const passHash = await hashPass(password);
-      if (map[clean].passHash !== passHash) throw new Error("Неверный пароль.");
-      localStorage.setItem(SESSION_KEY, clean);
+    async login(email, password) {
+      const cleanEmail = String(email || "").trim().toLowerCase();
+      if (!cleanEmail.includes("@")) throw new Error("Введите Email, указанный при регистрации");
+      const data = await sbFetch("/auth/v1/token?grant_type=password", {
+        method: "POST",
+        body: JSON.stringify({ email: cleanEmail, password }),
+      });
+      if (!data?.access_token) throw new Error("Не удалось войти. Проверьте Email и пароль.");
+      setSession({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token,
+        expires_at: Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
+        user: data.user,
+      });
+      await pullVaultFromCloud();
       return this.getCurrentUser();
     },
-    logout() {
-      localStorage.removeItem(SESSION_KEY);
+    async syncNow() {
+      const pulled = await pullVaultFromCloud();
+      return !!pulled;
+    },
+    async logout() {
+      const token = await ensureFreshToken();
+      if (token) {
+        sbFetch("/auth/v1/logout", { method: "POST" }, token).catch(() => {});
+      }
+      setSession(null);
     },
     exportBackup() {
       const db = loadDB();
@@ -83,16 +195,17 @@
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = `ironpulse_backup_${user?.username || "guest"}_${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `ironpulse_backup_${(user?.displayName || "guest").replace(/\s+/g, "_")}_${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
     },
-    importBackup(jsonText) {
+    async importBackup(jsonText) {
       const parsed = JSON.parse(jsonText);
       const importedDb = parsed.db || parsed;
       if (!importedDb || !importedDb.profile || !Array.isArray(importedDb.workouts)) {
         throw new Error("Неверный формат файла бэкапа.");
       }
       saveDB(importedDb);
+      if (getActiveUserId()) await pushVaultToCloud(importedDb);
       return true;
     },
   };
@@ -513,12 +626,12 @@
         },
       ],
     };
-    localStorage.setItem(targetKey || getDBKeyForUser(getActiveUser()), JSON.stringify(db));
+    localStorage.setItem(targetKey || getDBKeyForUser(getActiveUserId()), JSON.stringify(db));
     return db;
   }
 
   function loadDB() {
-    const key = getDBKeyForUser(getActiveUser());
+    const key = getDBKeyForUser(getActiveUserId());
     try {
       const raw = localStorage.getItem(key);
       if (raw) return JSON.parse(raw);
@@ -528,7 +641,8 @@
   }
 
   function saveDB(db) {
-    localStorage.setItem(getDBKeyForUser(getActiveUser()), JSON.stringify(db));
+    localStorage.setItem(getDBKeyForUser(getActiveUserId()), JSON.stringify(db));
+    scheduleCloudPush(db);
   }
 
   function getAllSets(db) {
