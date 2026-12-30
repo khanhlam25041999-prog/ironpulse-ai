@@ -1,0 +1,24 @@
+{
+  "name": "IronPulse AI — Дневник тренировок",
+  "short_name": "IronPulse AI",
+  "description": "Дневник тренировок, ИИ-анализ силовых и 2D-библиотека техники 1324+ упражнений",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0d14",
+  "theme_color": "#0a0d14",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
