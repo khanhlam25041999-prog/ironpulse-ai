@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="IronPulse AI" />
+  <meta name="theme-color" content="#0a0d14" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <title>IronPulse AI — Дневник тренировок, ИИ-силовые и 2D-техника</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">IP</div>
+        <div>
+          <div class="brand-title">IronPulse AI</div>
+          <div class="brand-sub">Дневник · Силовые · 2D</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-btn active" data-view="dashboard">
+          <span>📊</span> Обзор
+        </button>
+        <button class="nav-btn" data-view="journal">
+          <span>📓</span> Дневник тренировок
+        </button>
+        <button class="nav-btn" data-view="programs">
+          <span>📋</span> Мои программы
+        </button>
+        <button class="nav-btn" data-view="ai">
+          <span>🧠</span> ИИ-Силовые
+          <span class="nav-badge">1ПМ</span>
+        </button>
+        <button class="nav-btn" data-view="library">
+          <span>🎬</span> 2D Техника
+          <span class="nav-badge" id="nav-ex-count">1324</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div>Локальная база SQLite + 1 324 упражнения с 2D-анимациями</div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+
+      <!-- VIEW 1: DASHBOARD -->
+      <section id="view-dashboard" class="view">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Добро пожаловать, <span id="dash-name" class="text-accent">Атлет</span></h1>
+            <p class="page-subtitle">Отслеживайте прогресс нагрузок, точные силовые (1ПМ) и технику каждого движения</p>
+          </div>
+          <div class="row">
+            <button class="btn btn-cyan" onclick="switchView('library')">🎬 Поиск 2D техники</button>
+            <button class="btn btn-primary" onclick="switchView('journal')">+ Записать тренировку</button>
+          </div>
+        </div>
+
+        <div class="grid-4" id="dash-kpis"></div>
+
+        <div class="grid-2 mt-18">
+          <div class="card">
+            <div class="card-title">
+              <span>📈 Динамика тоннажа (кг за тренировку)</span>
+              <span class="pill pill-cyan">Последние тренировки</span>
+            </div>
+            <div id="dash-volume-chart" style="min-height:210px;"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">
+              <span>🧠 ИИ-выводы по вашим силовым</span>
+              <button class="btn btn-sm btn-cyan" onclick="switchView('ai')">Открыть ИИ-лабораторию →</button>
+            </div>
+            <div id="dash-insights"></div>
+          </div>
+        </div>
+
+        <div class="grid-2 mt-18">
+          <div class="card">
+            <div class="card-title">
+              <span>📅 Календарь тренировок</span>
+              <span class="pill pill-green" id="dash-cal-month">Месяц</span>
+            </div>
+            <div id="dash-calendar"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">
+              <span>⚖️ Вес тела (авто-синхронизация с ИИ)</span>
+              <span class="pill pill-cyan" id="dash-bw-latest">— кг</span>
+            </div>
+            <div class="row mb-12">
+              <input id="quick-bw-input" type="number" step="0.1" placeholder="Вес сегодня (кг)" style="flex:1;" />
+              <button class="btn btn-primary" onclick="logQuickBodyweight()">+ Записать</button>
+            </div>
+            <div id="dash-bw-chart" style="min-height:130px;"></div>
+          </div>
+        </div>
+
+        <div class="grid-2 mt-18">
+          <div class="card">
+            <div class="card-title">
+              <span>🏆 Ваши лучшие силовые (расчётный 1ПМ)</span>
+            </div>
+            <div id="dash-top-lifts"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">
+              <span>🕒 Недавние тренировки</span>
+              <button class="btn btn-sm" onclick="switchView('journal')">Весь дневник</button>
+            </div>
+            <div id="dash-recent-workouts"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: WORKOUT JOURNAL / LOGGER -->
+      <section id="view-journal" class="view hidden">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">📓 Дневник тренировок</h1>
+            <p class="page-subtitle">Записывайте веса, повторения и RPE — ИИ автоматически обновит ваш 1ПМ и даст цель на следующий раз</p>
+          </div>
+          <div class="row">
+            <select id="logger-program-select" style="min-width:250px;">
+              <option value="">Загрузить день из программы...</option>
+            </select>
+            <button class="btn btn-cyan" onclick="loadSelectedProgramDay()">Заполнить по программе</button>
+          </div>
+        </div>
+
+        <!-- Rest Timer -->
+        <div class="timer-bar mb-12">
+          <span style="font-weight:700;font-size:13px;">⏱️ Таймер отдыха:</span>
+          <span class="timer-display" id="timer-display">01:30</span>
+          <button class="btn btn-sm" onclick="setTimer(60)">1:00</button>
+          <button class="btn btn-sm" onclick="setTimer(90)">1:30</button>
+          <button class="btn btn-sm" onclick="setTimer(120)">2:00</button>
+          <button class="btn btn-sm" onclick="setTimer(180)">3:00</button>
+          <button class="btn btn-sm btn-primary" id="timer-toggle-btn" onclick="toggleTimer()">Старт</button>
+          <button class="btn btn-sm" onclick="resetTimer()">Сброс</button>
+          <label style="margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-muted);cursor:pointer;">
+            <input type="checkbox" id="auto-timer-toggle" checked style="width:auto;" />
+            Авто-старт таймера после ✓
+          </label>
+        </div>
+
+        <!-- Active Workout Form -->
+        <div class="card">
+          <div class="card-title">
+            <span>🔥 Новая запись тренировки</span>
+            <button class="btn btn-sm btn-cyan" onclick="openExercisePicker('logger')">+ Добавить упражнение (1324+)</button>
+          </div>
+
+          <div class="grid-4 mb-12">
+            <div>
+              <label class="field-label">Название тренировки</label>
+              <input id="w-title" type="text" value="Силовая тренировка" style="width:100%;" />
+            </div>
+            <div>
+              <label class="field-label">Дата</label>
+              <input id="w-date" type="date" style="width:100%;" />
+            </div>
+            <div>
+              <label class="field-label">Длительность (мин)</label>
+              <input id="w-duration" type="number" value="60" min="5" max="300" style="width:100%;" />
+            </div>
+            <div>
+              <label class="field-label">Общая тяжесть (RPE 1–10)</label>
+              <input id="w-mood" type="number" value="8.0" step="0.5" min="1" max="10" style="width:100%;" />
+            </div>
+          </div>
+
+          <div id="logger-exercises-list"></div>
+
+          <div class="mt-12">
+            <label class="field-label">Заметки к тренировке</label>
+            <input id="w-notes" type="text" placeholder="Самочувствие, техника, запас по весу..." style="width:100%;" />
+          </div>
+
+          <div class="row mt-18" style="justify-content:space-between;">
+            <div style="font-size:13px;color:var(--text-muted);" id="logger-summary">Подходов: 0 · Тоннаж: 0 кг</div>
+            <div class="row">
+              <button class="btn" onclick="clearLogger()">Очистить</button>
+              <button class="btn btn-primary" onclick="saveWorkout()">💾 Сохранить тренировку в дневник</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- History -->
+        <div class="card mt-18">
+          <div class="card-title">
+            <span>📅 История тренировок</span>
+            <div class="row">
+              <span class="pill" id="history-count-pill">0 записей</span>
+              <a href="#" onclick="event.preventDefault(); downloadStaticCSV();" class="btn btn-sm btn-cyan" style="text-decoration:none;">📥 Экспорт в CSV (Excel)</a>
+            </div>
+          </div>
+          <div id="workout-history-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: PROGRAMS -->
+      <section id="view-programs" class="view hidden">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">📋 Мои программы тренировок</h1>
+            <p class="page-subtitle">Составьте свой план вручную или сгенерируйте готовую программу с ИИ-расчётом весов в 1 клик</p>
+          </div>
+          <div class="row">
+            <button class="btn btn-cyan" onclick="openAIProgramModal()">⚡ Сгенерировать программу с ИИ</button>
+            <button class="btn btn-primary" onclick="openNewProgramModal()">+ Создать вручную</button>
+          </div>
+        </div>
+        <div id="programs-container"></div>
+      </section>
+
+      <!-- VIEW 4: AI STRENGTH LAB -->
+      <section id="view-ai" class="view hidden">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">🧠 ИИ-Лаборатория силовых показателей</h1>
+            <p class="page-subtitle">Ансамбль формул 1ПМ с учётом RPE, индекс DOTS, стандарты силы и прогноз прогрессии нагрузок</p>
+          </div>
+          <button class="btn btn-cyan" onclick="loadAIStrength()">🔄 Пересчитать</button>
+        </div>
+
+        <!-- Athlete Profile + Live 1RM Calculator -->
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title"><span>👤 Профиль атлета (для точных стандартов силы)</span></div>
+            <div class="grid-2">
+              <div>
+                <label class="field-label">Имя</label>
+                <input id="prof-name" type="text" style="width:100%;" />
+              </div>
+              <div>
+                <label class="field-label">Пол</label>
+                <select id="prof-sex" style="width:100%;">
+                  <option value="male">Мужской</option>
+                  <option value="female">Женский</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">Вес тела (кг)</label>
+                <input id="prof-bw" type="number" step="0.5" style="width:100%;" />
+              </div>
+              <div>
+                <label class="field-label">Цель</label>
+                <input id="prof-goal" type="text" style="width:100%;" />
+              </div>
+            </div>
+            <div class="mt-12">
+              <label class="field-label">Gemini API Key (опционально — локальный ИИ работает и без ключа)</label>
+              <input id="prof-gemini" type="password" placeholder="AIza... (оставьте пустым для локального ИИ-движка)" style="width:100%;" />
+            </div>
+            <div class="mt-12">
+              <button class="btn btn-primary" onclick="saveProfile()">Сохранить профиль и пересчитать</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title"><span>⚡ Точный ИИ-калькулятор 1ПМ (с учётом RPE)</span></div>
+            <div class="grid-3">
+              <div>
+                <label class="field-label">Вес (кг)</label>
+                <input id="calc-wt" type="number" value="80" step="2.5" style="width:100%;" oninput="runQuick1RM()" />
+              </div>
+              <div>
+                <label class="field-label">Повторения</label>
+                <input id="calc-reps" type="number" value="8" min="1" max="30" style="width:100%;" oninput="runQuick1RM()" />
+              </div>
+              <div>
+                <label class="field-label">RPE (6–10)</label>
+                <input id="calc-rpe" type="number" value="8.5" step="0.5" min="6" max="10" style="width:100%;" oninput="runQuick1RM()" />
+              </div>
+            </div>
+            <div id="calc-result" class="mt-12"></div>
+          </div>
+        </div>
+
+        <!-- Strength Standards & DOTS -->
+        <div class="grid-2 mt-18">
+          <div class="card">
+            <div class="card-title">
+              <span>🏅 Стандарты силы и троеборье (DOTS)</span>
+              <span class="pill pill-green" id="ai-dots-pill">DOTS: 0</span>
+            </div>
+            <div id="ai-standards-list"></div>
+          </div>
+
+          <!-- Interactive AI Coach Chat -->
+          <div class="card">
+            <div class="card-title">
+              <span>💬 Чат с ИИ-тренером по вашим силовым</span>
+              <span class="pill pill-cyan" id="ai-chat-mode">Локальный ИИ</span>
+            </div>
+            <div class="row mb-12">
+              <button class="btn btn-sm" onclick="askAI('Оцени мои силовые и уровень')">Оцени мои силовые</button>
+              <button class="btn btn-sm" onclick="askAI('Какой вес брать на жим лёжа?')">Вес на жим лёжа</button>
+              <button class="btn btn-sm" onclick="askAI('План прогрессии на следующую тренировку')">Прогрессия весов</button>
+            </div>
+            <div class="chat-messages" id="ai-chat-messages">
+              <div class="chat-msg ai">Привет! Я проанализировал твой дневник тренировок. Спроси меня про твой 1ПМ, рабочие веса, плато или конкретное упражнение!</div>
+            </div>
+            <div class="row">
+              <input id="ai-chat-input" type="text" placeholder="Спросите про силовые, веса или прогресс..." style="flex:1;" onkeydown="if(event.key==='Enter') sendAIChat()" />
+              <button class="btn btn-primary" onclick="sendAIChat()">Отправить</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- All Exercises AI Strength Table -->
+        <div class="card mt-18">
+          <div class="card-title">
+            <span>📊 Карта силовых и ИИ-прогноз на следующую тренировку</span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Упражнение</th>
+                  <th>Расчётный 1ПМ</th>
+                  <th>Последний сет</th>
+                  <th>Рабочие (5 / 8 / 12)</th>
+                  <th>Статус</th>
+                  <th>ИИ-цель на след. тренировку</th>
+                </tr>
+              </thead>
+              <tbody id="ai-exercises-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: 2D TECHNIQUE LIBRARY -->
+      <section id="view-library" class="view hidden">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">🎬 2D-Библиотека техники упражнений</h1>
+            <p class="page-subtitle">Поиск по 1 324+ упражнениям: 2D-анимация движения, пошаговая техника, что вы должны чувствовать и частые ошибки</p>
+          </div>
+        </div>
+
+        <div class="card mb-12">
+          <div class="row">
+            <input id="lib-search" type="text" placeholder="Поиск: жим лёжа, приседания, становая, подтягивания, бицепс, пресс, bench press..." style="flex:2;min-width:260px;" oninput="debouncedLibrarySearch()" />
+            <select id="lib-bodypart" onchange="loadLibrary(true)" style="min-width:170px;">
+              <option value="">Все группы мышц</option>
+            </select>
+            <select id="lib-equipment" onchange="loadLibrary(true)" style="min-width:170px;">
+              <option value="">Любой инвентарь</option>
+            </select>
+            <span class="pill pill-cyan" id="lib-count-pill">Найдено: 1324</span>
+          </div>
+        </div>
+
+        <div class="ex-grid" id="lib-grid"></div>
+
+        <div class="row mt-18" style="justify-content:center;">
+          <button class="btn btn-cyan hidden" id="lib-load-more" onclick="loadMoreLibrary()">Показать ещё упражнения</button>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- MODAL: 2D EXERCISE TECHNIQUE DETAIL -->
+  <div class="modal-backdrop" id="tech-modal" onclick="if(event.target===this) closeModal('tech-modal')">
+    <div class="modal-box">
+      <div class="row" style="justify-content:space-between;align-items:flex-start;">
+        <div>
+          <h2 id="tm-title" style="font-size:21px;font-weight:800;"></h2>
+          <div id="tm-subtitle" style="font-size:13px;color:var(--text-muted);margin-top:2px;"></div>
+          <div class="row mt-12" id="tm-pills"></div>
+        </div>
+        <button class="btn btn-sm" onclick="closeModal('tech-modal')">✕ Закрыть</button>
+      </div>
+
+      <div class="tech-modal-grid">
+        <div>
+          <div class="gif-stage">
+            <img id="tm-gif" src="" alt="2D анимация техники" />
+          </div>
+          <div style="font-size:12px;color:var(--text-dim);text-align:center;margin-top:8px;">
+            2D-анимация правильной биомеханики движения
+          </div>
+          <div class="row mt-12" style="flex-direction:column;align-items:stretch;">
+            <button class="btn btn-primary" id="tm-add-journal-btn">+ Добавить в текущую тренировку</button>
+            <button class="btn btn-cyan" id="tm-add-program-btn">📋 Добавить в программу...</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="feel-callout">
+            <div style="font-weight:800;font-size:14px;color:var(--accent);margin-bottom:5px;">🎯 Что вы должны чувствовать</div>
+            <div id="tm-feel" style="font-size:13.5px;line-height:1.5;"></div>
+          </div>
+
+          <div style="font-weight:800;font-size:14px;margin-bottom:8px;">📋 Как правильно делать (пошагово)</div>
+          <ol class="step-list" id="tm-steps"></ol>
+
+          <div class="mistakes-callout">
+            <div style="font-weight:800;font-size:14px;color:var(--amber);margin-bottom:6px;">⚠️ Частые ошибки, которых нужно избегать</div>
+            <ul id="tm-mistakes" style="padding-left:18px;font-size:13px;line-height:1.5;display:flex;flex-direction:column;gap:4px;"></ul>
+          </div>
+
+          <div style="margin-top:12px;font-size:12.5px;color:var(--text-muted);">
+            <strong>🌬️ Дыхание:</strong> <span id="tm-breathing"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: EXERCISE PICKER (FOR LOGGER / PROGRAM) -->
+  <div class="modal-backdrop" id="picker-modal" onclick="if(event.target===this) closeModal('picker-modal')">
+    <div class="modal-box" style="max-width:720px;">
+      <div class="row" style="justify-content:space-between;">
+        <h2 style="font-size:18px;font-weight:800;">Выберите упражнение из базы (1 324+)</h2>
+        <button class="btn btn-sm" onclick="closeModal('picker-modal')">✕</button>
+      </div>
+      <div class="row mt-12">
+        <input id="picker-search" type="text" placeholder="Введите название: жим, присед, тяга, бицепс, пресс..." style="flex:1;" oninput="debouncedPickerSearch()" />
+      </div>
+      <div id="picker-results" style="margin-top:14px;max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: NEW PROGRAM -->
+  <div class="modal-backdrop" id="program-modal" onclick="if(event.target===this) closeModal('program-modal')">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="row" style="justify-content:space-between;">
+        <h2 style="font-size:18px;font-weight:800;">Новая программа тренировок</h2>
+        <button class="btn btn-sm" onclick="closeModal('program-modal')">✕</button>
+      </div>
+      <div class="mt-12">
+        <label class="field-label">Название программы</label>
+        <input id="np-name" type="text" placeholder="Например: Верх / Низ на силу" style="width:100%;" />
+      </div>
+      <div class="mt-12">
+        <label class="field-label">Описание</label>
+        <textarea id="np-desc" rows="2" placeholder="Цель программы, особенности..." style="width:100%;"></textarea>
+      </div>
+      <div class="mt-12">
+        <label class="field-label">Тренировок в неделю</label>
+        <input id="np-days" type="number" value="3" min="1" max="7" style="width:100%;" />
+      </div>
+      <div class="row mt-18" style="justify-content:flex-end;">
+        <button class="btn" onclick="closeModal('program-modal')">Отмена</button>
+        <button class="btn btn-primary" onclick="createProgram()">Создать программу</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: AI PROGRAM GENERATOR -->
+  <div class="modal-backdrop" id="ai-program-modal" onclick="if(event.target===this) closeModal('ai-program-modal')">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="row" style="justify-content:space-between;">
+        <h2 style="font-size:18px;font-weight:800;">⚡ ИИ-Генератор программы тренировок</h2>
+        <button class="btn btn-sm" onclick="closeModal('ai-program-modal')">✕</button>
+      </div>
+      <p style="font-size:13px;color:var(--text-muted);margin-top:6px;">
+        ИИ подберёт упражнения с 2D-техникой и автоматически откалибрует рабочие веса под ваш 1ПМ и вес тела.
+      </p>
+      <div class="mt-12">
+        <label class="field-label">Главная цель</label>
+        <select id="aip-goal" style="width:100%;">
+          <option value="hypertrophy">Набор мышечной массы (6–12 повт.)</option>
+          <option value="strength">Максимальная сила (4–6 повт.)</option>
+          <option value="fatloss">Рельеф и жиросжигание (10–15 повт.)</option>
+        </select>
+      </div>
+      <div class="mt-12">
+        <label class="field-label">Сколько дней в неделю тренируетесь?</label>
+        <select id="aip-days" style="width:100%;">
+          <option value="2">2 дня (Фулбоди A/B)</option>
+          <option value="3" selected>3 дня (Жим / Тяга / Ноги)</option>
+          <option value="4">4 дня (Верх / Низ × 2)</option>
+          <option value="5">5 дней (Расширенный сплит)</option>
+        </select>
+      </div>
+      <div class="mt-12">
+        <label class="field-label">Оборудование</label>
+        <select id="aip-equip" style="width:100%;">
+          <option value="gym">Тренажёрный зал (штанга, гантели, тренажёры)</option>
+          <option value="dumbbells">Гантели дома</option>
+          <option value="bodyweight">Турник, брусья и свой вес</option>
+        </select>
+      </div>
+      <div class="row mt-18" style="justify-content:flex-end;">
+        <button class="btn" onclick="closeModal('ai-program-modal')">Отмена</button>
+        <button class="btn btn-primary" onclick="generateAIProgram()">⚡ Сгенерировать и сохранить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: EXERCISE PROGRESS CHART -->
+  <div class="modal-backdrop" id="progress-modal" onclick="if(event.target===this) closeModal('progress-modal')">
+    <div class="modal-box" style="max-width:680px;">
+      <div class="row" style="justify-content:space-between;">
+        <h2 id="pm-title" style="font-size:18px;font-weight:800;">Прогресс 1ПМ</h2>
+        <button class="btn btn-sm" onclick="closeModal('progress-modal')">✕</button>
+      </div>
+      <div id="pm-chart" class="mt-12"></div>
+      <div id="pm-rec" class="insight-box success mt-12"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="./local_backend.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
