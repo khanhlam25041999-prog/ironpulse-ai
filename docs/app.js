@@ -878,114 +878,289 @@ async function deleteProgramExercise(id) {
   loadPrograms();
 }
 
-// ---------------- AI PROGRAM ARCHITECT CHAT & VARIANT PICKER ----------------
-const progChatHistory = [];
+// ---------------- PERSISTENT PRO PERSONAL TRAINER CHAT & STRICT BAN ENGINE ----------------
+const PROG_CHAT_STORAGE_KEY = "ironpulse_prog_trainer_v2";
+let progChatHistory = [];
 let currentProgVariants = [];
+let rememberedBans = {};
+
+function loadProgChatState() {
+  try {
+    const raw = localStorage.getItem(PROG_CHAT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      progChatHistory = Array.isArray(parsed.history) ? parsed.history : [];
+      currentProgVariants = Array.isArray(parsed.variants) ? parsed.variants : [];
+      rememberedBans = parsed.bans || {};
+    }
+  } catch (_) {}
+  renderProgChatMessages();
+  renderProgBansBar();
+  renderProgVariants();
+}
+
+function saveProgChatState() {
+  try {
+    localStorage.setItem(
+      PROG_CHAT_STORAGE_KEY,
+      JSON.stringify({ history: progChatHistory.slice(-30), variants: currentProgVariants, bans: rememberedBans })
+    );
+  } catch (_) {}
+}
+
+function clearProgChat() {
+  progChatHistory = [];
+  currentProgVariants = [];
+  rememberedBans = {};
+  localStorage.removeItem(PROG_CHAT_STORAGE_KEY);
+  renderProgChatMessages();
+  renderProgBansBar();
+  renderProgVariants();
+  toast("Чат с тренером и список запретов очищены");
+}
+
+function renderProgChatMessages() {
+  const box = document.getElementById("prog-chat-messages");
+  if (!box) return;
+  if (!progChatHistory.length) {
+    box.innerHTML = `
+      <div class="chat-msg ai">
+        Привет! Я твой <strong>персональный тренер IronPulse</strong> — я запоминаю весь наш диалог и все твои ограничения.<br/><br/>
+        Напиши прямо сейчас: <strong>что хочешь прокачать, сколько раз в неделю ходишь, что тебе СТРОГО НЕЛЬЗЯ делать (например: «нельзя становую и присед», «болят колени», «нет штанги»)</strong> — и я соберу для тебя 2 продуманных про-варианта без запрещённых движений!
+      </div>
+    `;
+    return;
+  }
+  box.innerHTML = progChatHistory
+    .map((m) => `<div class="chat-msg ${m.role === "user" ? "user" : "ai"}">${esc(m.text).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>").replace(/\n/g, "<br/>")}</div>`)
+    .join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderProgBansBar() {
+  const bar = document.getElementById("prog-bans-bar");
+  if (!bar) return;
+  const labels = {
+    deadlift: "Становая / румынская тяга",
+    squat: "Приседания",
+    lunge: "Выпады",
+    bench_barbell: "Жим штанги лёжа",
+    barbell: "Упражнения со штангой",
+    pullup: "Подтягивания",
+    lower_back: "Осевая нагрузка на поясницу",
+    knees: "Ударная нагрузка на колени",
+    shoulders: "Тяжёлые жимы/брусья на плечи",
+  };
+  const active = Object.keys(rememberedBans).filter((k) => rememberedBans[k]);
+  if (!active.length) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.innerHTML = `<strong>🚫 Тренер запомнил ваши запреты (строго исключены из всех вариантов):</strong> ` +
+    active.map((k) => `<span class="pill pill-red" style="margin:2px 3px;">${labels[k] || k}</span>`).join("");
+}
+
+function extractBansFromText(fullText, profileInjuries = []) {
+  const ql = fullText.toLowerCase();
+  const hasNeg = (kw) => {
+    const p1 = new RegExp(`(нельз|без|запрещ|убер|убрат|исключ|не\\s+буду|не\\s+хочу|не\\s+могу|не\\s+делаю|не\\s+люблю|противопоказ|болит|боль)[^.\\n,;!]{0,45}(${kw})`, "i");
+    const p2 = new RegExp(`(${kw})[^.\\n,;!]{0,30}(нельз|запрещ|убер|исключ|не\\s+буду|не\\s+хочу|не\\s+могу|не\\s+делаю|не\\s+люблю|противопоказ|болит)`, "i");
+    return p1.test(ql) || p2.test(ql);
+  };
+
+  const bans = { ...rememberedBans };
+  if (hasNeg("станов|румынск|мертв|deadlift")) bans.deadlift = true;
+  if (hasNeg("присед|squat")) bans.squat = true;
+  if (hasNeg("выпад|lunge")) bans.lunge = true;
+  if (hasNeg("жим\\s+штан|жим\\s+л[её]жа|bench")) bans.bench_barbell = true;
+  if (hasNeg("штан|гриф") || /только\s+гантел|дома\s+с\s+гантел/.test(ql)) bans.barbell = true;
+  if (hasNeg("подтягив|турник")) bans.pullup = true;
+  if (/поясниц|грыж|протруз/.test(ql) || profileInjuries.includes("lower_back")) {
+    bans.lower_back = true;
+    bans.deadlift = true;
+  }
+  if (/колен|мениск/.test(ql) || profileInjuries.includes("knees")) {
+    bans.knees = true;
+  }
+  if (/плеч.*бол|бол.*плеч|импинджмент/.test(ql) || profileInjuries.includes("shoulders")) {
+    bans.shoulders = true;
+  }
+  return bans;
+}
+
+function isExerciseBanned(ex, bans) {
+  const txt = `${ex.exercise_name_ru || ""} ${ex.exercise_name_en || ""}`.toLowerCase();
+  if (bans.deadlift && /станов|румынск|deadlift|тяга на прямых/.test(txt)) return "deadlift";
+  if (bans.squat && /присед|squat/.test(txt)) return "squat";
+  if (bans.lunge && /выпад|lunge/.test(txt)) return "lunge";
+  if (bans.bench_barbell && /жим штанги л[её]жа|barbell bench/.test(txt)) return "bench_barbell";
+  if (bans.barbell && /штан|barbell|гриф/.test(txt)) return "barbell";
+  if (bans.pullup && /подтягив|pull-up|chin-up/.test(txt)) return "pullup";
+  return null;
+}
+
+function getSafeReplacement(reason, bans, repRange = "8-12", rest = 100) {
+  const mk = (id, ru, en, sets = 4, reps = repRange) => ({
+    exercise_id: id, exercise_name_ru: ru, exercise_name_en: en, target_sets: sets, target_reps: reps, target_weight: 0, rest_sec: rest, included: true,
+  });
+  if (reason === "deadlift") {
+    return mk("0586", "Сгибания ног лёжа в тренажёре (бицепс бедра без нагрузки на поясницу)", "lever lying leg curl", 4, "10-12");
+  }
+  if (reason === "squat") {
+    return bans.knees
+      ? mk("1409", "Ягодичный мост (мощная работа ног и ягодиц без нагрузки на колени)", "barbell glute bridge", 4, "10-12")
+      : mk("0739", "Жим ногами под углом 45° (безопасная замена приседаниям)", "sled 45° leg press", 4, "10-12");
+  }
+  if (reason === "lunge") {
+    return mk("0585", "Разгибания ног сидя в тренажёре (изоляция квадрицепса)", "lever leg extension", 3, "12-15");
+  }
+  if (reason === "bench_barbell" || reason === "barbell") {
+    return mk("0314", "Жим гантелей на наклонной скамье 30° (безопаснее для плеч)", "dumbbell incline bench press", 4, repRange);
+  }
+  if (reason === "pullup") {
+    return mk("0150", "Тяга верхнего блока к груди широким хватом", "cable bar lateral pulldown", 4, "10-12");
+  }
+  return mk("0334", "Махи гантелями в стороны (средние дельты)", "dumbbell lateral raise", 3, "12-15");
+}
+
+function enforceBansOnVariants(variants, bans) {
+  return (variants || []).map((v) => ({
+    ...v,
+    days: (v.days || []).map((d) => {
+      const seenIds = new Set();
+      const cleaned = [];
+      for (const ex of d.exercises || []) {
+        const banReason = isExerciseBanned(ex, bans);
+        const finalEx = banReason ? getSafeReplacement(banReason, bans, ex.target_reps || "8-12", ex.rest_sec || 100) : { ...ex, included: true };
+        const key = finalEx.exercise_id || finalEx.exercise_name_ru;
+        if (!seenIds.has(key)) {
+          seenIds.add(key);
+          cleaned.push(finalEx);
+        }
+      }
+      return { ...d, exercises: cleaned };
+    }),
+  }));
+}
 
 function sendProgPrompt(text) {
   document.getElementById("prog-chat-input").value = text;
   sendProgChat();
 }
 
-function buildLocalVariantsFromText(userText) {
-  const ql = userText.toLowerCase();
+function buildProLocalVariants(allUserText, bans) {
+  const ql = allUserText.toLowerCase();
   const daysMatch = ql.match(/([2-5])\s*(раз|дн|трен)/);
   const daysCount = daysMatch ? parseInt(daysMatch[1], 10) : 3;
-  const isHome = /дом|гантел/.test(ql);
-  const isBw = /турник|свой вес|брусь/.test(ql);
-  const noBack = /поясниц|грыж|протруз|станов.*нельз|без станов|спин.*бол/.test(ql);
-  const noKnees = /колен|присед.*нельз|без присед/.test(ql);
-  const noShoulders = /плеч.*бол|жим.*нельз/.test(ql);
+  const isHome = /дом|только гантел/.test(ql) || bans.barbell;
   const isFatloss = /похуд|рельеф|сушк|жир/.test(ql);
   const isStrength = /сил|веса/.test(ql);
-  const repRange = isFatloss ? "12-15" : isStrength ? "5-6" : "8-12";
-  const rest = isFatloss ? 75 : isStrength ? 150 : 110;
+  const repRange = isFatloss ? "12-15" : isStrength ? "5-8" : "8-12";
+  const rest = isFatloss ? 75 : isStrength ? 150 : 105;
 
   const ex = (id, ru, en, sets = 3, reps = repRange) => ({
-    exercise_id: id,
-    exercise_name_ru: ru,
-    exercise_name_en: en,
-    target_sets: sets,
-    target_reps: reps,
-    target_weight: 0,
-    rest_sec: rest,
-    included: true,
+    exercise_id: id, exercise_name_ru: ru, exercise_name_en: en, target_sets: sets, target_reps: reps, target_weight: 0, rest_sec: rest, included: true,
   });
 
-  const chest = noShoulders
-    ? [ex("0314", "Жим гантелей на наклонной 30° (щадящий угол)", "dumbbell incline bench press", 4), ex("0308", "Разведение гантелей лёжа", "dumbbell fly", 3)]
-    : isHome
-    ? [ex("0289", "Жим гантелей лёжа на горизонтальной скамье", "dumbbell bench press", 4), ex("0314", "Жим гантелей на наклонной скамье", "dumbbell incline bench press", 3)]
-    : isBw
-    ? [ex("0662", "Отжимания от пола", "push-up", 4), ex("0251", "Отжимания на брусьях (грудь)", "chest dip", 3)]
-    : [ex("0025", "Жим штанги лёжа на горизонтальной скамье", "barbell bench press", 4), ex("0047", "Жим штанги лёжа на наклонной скамье", "barbell incline bench press", 3)];
+  // Pro-level exercise pools strictly respecting all bans
+  const chestPool = isHome || bans.shoulders || bans.bench_barbell
+    ? [
+        ex("0314", "Жим гантелей на наклонной скамье 30° (акцент на верх груди)", "dumbbell incline bench press", 4),
+        ex("0289", "Жим гантелей на горизонтальной скамье (контроль 3 сек вниз)", "dumbbell bench press", 3),
+        ex("0308", "Разведение гантелей лёжа (глубокое растяжение грудных)", "dumbbell fly", 3, "12-15"),
+      ]
+    : [
+        ex("0025", "Жим штанги лёжа (база на силу и объём груди)", "barbell bench press", 4),
+        ex("0314", "Жим гантелей на наклонной 30° (верх груди)", "dumbbell incline bench press", 3),
+        ex("0155", "Сведения рук в кроссовере (пиковое прожимание)", "cable cross-over variation", 3, "12-15"),
+      ];
 
-  const back = noBack
-    ? [ex("0652", "Подтягивания на турнике (без нагрузки на поясницу)", "pull-up", 4), ex("0293", "Тяга гантели с упором рукой в скамью", "dumbbell bent over row", 4)]
-    : isHome
-    ? [ex("0293", "Тяга гантели в наклоне", "dumbbell bent over row", 4), ex("0406", "Шраги с гантелями", "dumbbell shrug", 3)]
-    : [ex("0027", "Тяга штанги в наклоне", "barbell bent over row", 4), ex("0652", "Подтягивания на турнике", "pull-up", 3)];
+  const backPool = isHome
+    ? [
+        ex("0293", "Тяга гантели с упором рукой в скамью (0 нагрузки на поясницу)", "dumbbell bent over row", 4),
+        ex("0376", "Тяга двух гантелей лёжа грудью на наклонной скамье", "dumbbell incline row", 4),
+        ex("0406", "Шраги с гантелями (трапеции и верх спины)", "dumbbell shrug", 3, "12-15"),
+      ]
+    : [
+        bans.pullup
+          ? ex("0150", "Тяга верхнего блока к груди (ширина спины)", "cable bar lateral pulldown", 4)
+          : ex("0652", "Подтягивания широким/средним хватом (широчайшие)", "pull-up", 4),
+        ex("0861", "Тяга горизонтального блока сидя к поясу (толщина спины)", "cable seated row", 4),
+        ex("0293", "Тяга гантели одной рукой с упором в скамью (безопасно для спины)", "dumbbell bent over row", 3),
+      ];
 
-  const legs = noKnees
-    ? [ex("0085", "Румынская тяга (щадящая для коленей)", "barbell romanian deadlift", 4), ex("0001", "Подъёмы корпуса на пресс", "3/4 sit-up", 3, "15-20")]
-    : noBack
-    ? [ex("0739", "Жим ногами 45° (спина прижата, без осевой нагрузки)", "sled 45° leg press", 4), ex("0336", "Выпады с гантелями", "dumbbell lunge", 3)]
-    : isHome
-    ? [ex("0336", "Выпады с гантелями", "dumbbell lunge", 4), ex("0300", "Становая тяга с гантелями", "dumbbell deadlift", 3)]
-    : [ex("0043", "Приседания со штангой (глубокие)", "barbell full squat", 4), ex("0085", "Румынская тяга со штангой", "barbell romanian deadlift", 3)];
+  const legsPool = [];
+  if (!bans.squat && !isHome && !bans.lower_back) {
+    legsPool.push(ex("0043", "Приседания со штангой (контроль глубины)", "barbell full squat", 4));
+  } else if (!isHome) {
+    legsPool.push(ex("0739", "Жим ногами 45° (спина прижата — мощная замена приседу)", "sled 45° leg press", 4, "10-12"));
+  }
+  if (!bans.deadlift && !bans.lower_back && !isHome) {
+    legsPool.push(ex("0085", "Румынская тяга со штангой (задняя поверхность бедра)", "barbell romanian deadlift", 4));
+  } else if (!isHome) {
+    legsPool.push(ex("0586", "Сгибания ног лёжа в тренажёре (бицепс бедра без становой)", "lever lying leg curl", 4, "10-12"));
+  }
+  if (!isHome) {
+    legsPool.push(ex("0585", "Разгибания ног сидя в тренажёре (квадрицепс с паузой 1 сек)", "lever leg extension", 3, "12-15"));
+  } else if (!bans.lunge && !bans.knees) {
+    legsPool.push(ex("0336", "Болгарские / классические выпады с гантелями", "dumbbell lunge", 4, "10-12"));
+  }
+  if (legsPool.length < 2) {
+    legsPool.push(ex("1409", "Ягодичный мост с акцентом на сжатие вверху", "glute bridge", 4, "12-15"));
+  }
+  legsPool.push(ex("0417", "Подъёмы на носки стоя (икры, пауза внизу 1 сек)", "dumbbell standing calf raise", 3, "15-20"));
 
-  const arms = [
-    ex("0334", "Махи гантелями в стороны (плечи)", "dumbbell lateral raise", 3, "12-15"),
-    ex("0294", "Сгибания рук с гантелями на бицепс", "dumbbell biceps curl", 3, "10-12"),
-    ex("0313", "Сгибания «Молотки» с гантелями", "dumbbell hammer curl", 3, "10-12"),
-    ex("0001", "Подъёмы корпуса на пресс", "3/4 sit-up", 3, "15-20"),
+  const deltsArmsPool = [
+    ex("0334", "Махи гантелями в стороны (ширина плеч, локти чуть согнуты)", "dumbbell lateral raise", 4, "12-15"),
+    ex("0203", "Тяга каната к лицу Face Pull (задняя дельта + здоровье плеч)", "cable face pull", 3, "15"),
+    ex("0294", "Сгибания рук с гантелями с супинацией (бицепс)", "dumbbell biceps curl", 3, "10-12"),
+    ex("0313", "Сгибания «Молотки» (брахиалис + предплечья)", "dumbbell hammer curl", 3, "10-12"),
+    ex("0200", "Разгибания на трицепс в блоке с канатом", "cable pushdown (with rope attachment)", 3, "10-12"),
+    ex("0001", "Скручивания на пресс с выдохом на усилии", "3/4 sit-up", 3, "15-20"),
   ];
 
-  const notes = [];
-  if (noBack) notes.push("исключены становая тяга и осевые приседания ради поясницы");
-  if (noKnees) notes.push("убраны глубокие приседы ради коленей");
-  if (noShoulders) notes.push("выбраны безопасные углы с гантелями ради плеч");
-
   const v1Days =
-    daysCount === 4
+    daysCount >= 4
       ? [
-          { name: "День 1 — Верх (Грудь + Плечи)", exercises: [...chest, arms[0]] },
-          { name: "День 2 — Низ и Пресс", exercises: [...legs, arms[3]] },
-          { name: "День 3 — Верх (Спина + Руки)", exercises: [...back, arms[1], arms[2]] },
-          { name: "День 4 — Фулбоди / Добивка акцентов", exercises: [chest[0], back[0], arms[0], arms[3]] },
+          { name: "День 1 — Верх A (Грудь + Плечи + Трицепс)", exercises: [chestPool[0], chestPool[1], deltsArmsPool[0], deltsArmsPool[4]] },
+          { name: "День 2 — Ноги и Кор (Безопасный силовой объём)", exercises: [...legsPool.slice(0, 3), deltsArmsPool[5]] },
+          { name: "День 3 — Верх B (Спина + Задняя дельта + Бицепс)", exercises: [backPool[0], backPool[1], deltsArmsPool[1], deltsArmsPool[2], deltsArmsPool[3]] },
+          { name: "День 4 — Добивка акцентов (Грудь / Спина / Плечи)", exercises: [chestPool[2] || chestPool[0], backPool[2] || backPool[0], deltsArmsPool[0], deltsArmsPool[5]] },
         ]
       : [
-          { name: "День 1 — Грудь, Плечи, Пресс", exercises: [...chest, arms[0], arms[3]] },
-          { name: "День 2 — Спина и Руки", exercises: [...back, arms[1], arms[2]] },
-          { name: "День 3 — Ноги и Кор", exercises: [...legs, arms[3]] },
+          { name: "День 1 — Жим (Грудь, Плечи, Трицепс)", exercises: [chestPool[0], chestPool[1], deltsArmsPool[0], deltsArmsPool[4]] },
+          { name: "День 2 — Тяга (Спина, Задняя дельта, Бицепс)", exercises: [backPool[0], backPool[1], deltsArmsPool[1], deltsArmsPool[2], deltsArmsPool[3]] },
+          { name: "День 3 — Ноги и Пресс (без запрещённых движений)", exercises: [...legsPool.slice(0, 3), deltsArmsPool[5]] },
         ].slice(0, daysCount);
 
   const v2Days = [
-    { name: "День 1 — Тяни / Толкай A (Грудь + Спина)", exercises: [chest[0], back[0], arms[0], arms[1]] },
-    { name: "День 2 — Ноги + Руки + Пресс", exercises: [...legs, arms[2], arms[3]] },
-    { name: "День 3 — Тяни / Толкай B (Объём и рельеф)", exercises: [chest[1] || chest[0], back[1] || back[0], arms[0], arms[3]] },
+    { name: "День 1 — Грудь + Спина (Антагонисты — мощный пампинг)", exercises: [chestPool[0], backPool[0], chestPool[1], backPool[1]] },
+    { name: "День 2 — Ноги + Плечи + Пресс", exercises: [...legsPool.slice(0, 2), deltsArmsPool[0], deltsArmsPool[1], deltsArmsPool[5]] },
+    { name: "День 3 — Руки (Бицепс/Трицепс) + Верх спины и груди", exercises: [chestPool[2] || chestPool[0], backPool[2] || backPool[0], deltsArmsPool[2], deltsArmsPool[4], deltsArmsPool[3]] },
   ].slice(0, Math.min(daysCount, 3));
   if (daysCount >= 4) {
-    v2Days.push({ name: "День 4 — Специализация (Плечи, Руки, Кор)", exercises: [arms[0], arms[1], arms[2], arms[3]] });
+    v2Days.push({ name: "День 4 — Ноги (Изоляция) + Кор + Плечи", exercises: [legsPool[0], legsPool[2] || legsPool[1], deltsArmsPool[0], deltsArmsPool[5]] });
   }
+
+  const banNames = Object.keys(bans).filter((k) => bans[k]);
+  const banNote = banNames.length
+    ? `\n• **Запреты учтены на 100%**: полностью исключил запрещённые движения и заменил их на безопасные тренажёры и углы с максимальной стимуляцией мышц.`
+    : "";
 
   return {
     reply:
-      `Подобрал 2 варианта программы на ${daysCount} дня в неделю` +
-      (notes.length ? ` (${notes.join("; ")})` : "") +
-      `. Ниже можно снять галочки с лишних упражнений, перенести любое упражнение в нужный день и сохранить понравившийся вариант!`,
-    variants: [
-      {
-        name: `Вариант 1 — Классический сплит (${daysCount} дн/нед)`,
-        description: "Сбалансированное распределение по группам мышц — удобно отслеживать прогресс весов.",
-        days: v1Days,
-      },
-      {
-        name: `Вариант 2 — Антагонисты + Акцент на верх (${v2Days.length} дн/нед)`,
-        description: "Чередование жимов и тяг в одной тренировке — отличный пампинг и экономия времени (~45 мин).",
-        days: v2Days,
-      },
-    ],
+      `Принял как твой персональный тренер! Вот 2 рабочих варианта на **${daysCount} дня в неделю** (${repRange} повт., отдых ${rest} сек):${banNote}\n` +
+      `• **Вариант 1** — классический сплит с чётким восстановлением мышц.\n` +
+      `• **Вариант 2** — чередование антагонистов (грудь+спина, бицепс+трицепс) для плотного пампинга и экономии времени.\n\n` +
+      `Можешь прямо в карточках ниже снять галочки с лишнего, перенести любое упражнение в другой день и нажать **«✅ Выбрать и сохранить»** — или написать мне в чат, что ещё поменять!`,
+    variants: enforceBansOnVariants(
+      [
+        { name: `Про-Вариант 1 — Сбалансированный сплит (${daysCount} дн/нед)`, description: "Оптимальный объём (12–16 подходов на группу в неделю) и безопасная биомеханика.", days: v1Days },
+        { name: `Про-Вариант 2 — Антагонисты и Пампинг (${v2Days.length} дн/нед)`, description: "Чередование противоположных мышц — интенсивнее и быстрее (~45–50 мин).", days: v2Days },
+      ],
+      bans
+    ),
   };
 }
 
@@ -995,26 +1170,34 @@ async function sendProgChat() {
   if (!text) return;
   inp.value = "";
 
+  progChatHistory.push({ role: "user", text });
+
+  // Update remembered bans cumulatively from ALL user messages in chat + profile
+  const allUserText = progChatHistory.filter((m) => m.role === "user").map((m) => m.text).join("\n");
+  rememberedBans = extractBansFromText(allUserText, state.profile?.injuries || []);
+  renderProgBansBar();
+  renderProgChatMessages();
+
   const box = document.getElementById("prog-chat-messages");
-  box.innerHTML += `<div class="chat-msg user">${esc(text)}</div>`;
   const thinking = document.createElement("div");
   thinking.className = "chat-msg ai";
-  thinking.textContent = "🧠 Нейросеть анализирует ваши пожелания и ограничения, собирает варианты...";
+  thinking.textContent = "🔥 Тренер изучает ваш запрос, проверяет запреты и собирает 2 про-варианта...";
   box.appendChild(thinking);
   box.scrollTop = box.scrollHeight;
-
-  progChatHistory.push({ role: "user", text });
 
   let result = null;
   try {
     const prof = state.profile || {};
+    const activeBansList = Object.keys(rememberedBans).filter((k) => rememberedBans[k]);
     const prompt =
-      `Ты — элитный фитнес-тренер и архитектор тренировочных программ IronPulse AI. ` +
-      `Профиль атлета: пол=${prof.sex || "male"}, вес=${prof.bodyweight_kg || "не указан"} кг, цель=${prof.goal || "не указана"}, травмы=${(prof.injuries || []).join(", ") || "нет"}.\n` +
-      `История диалога:\n${progChatHistory.slice(-6).map((m) => `${m.role}: ${m.text}`).join("\n")}\n\n` +
-      `ВЕРНИ СТРОГО ВАЛИДНЫЙ JSON БЕЗ MARKDOWN-ОБЁРТКИ следующего формата:\n` +
-      `{"reply":"Краткий ответ на русском: что учёл, что исключил и чем отличаются варианты","variants":[{"name":"Вариант 1 — ...","description":"Короткое описание","days":[{"name":"День 1 — ...","exercises":[{"exercise_id":"0025","exercise_name_ru":"Название на русском","exercise_name_en":"english name","target_sets":3,"target_reps":"8-12","target_weight":0,"rest_sec":90}]}]}]}\n` +
-      `Дай ровно 2 разных продуманных варианта программ, строго соблюдая все ограничения и пожелания пользователя. Используй реальные exercise_id из стандартной базы если знаешь (0025 жим штанги, 0289 жим гантелей, 0314 жим гантелей наклон, 0043 присед, 0739 жим ногами 45, 0085 румынская тяга, 0027 тяга штанги, 0293 тяга гантели, 0652 подтягивания, 0334 махи гантелями, 0294 сгибания на бицепс, 0313 молотки, 0336 выпады, 0001 пресс), иначе пустую строку "".`;
+      `Ты — элитный персональный тренер по бодибилдингу и силовой подготовке (уровень IFBB Pro / NSCA), а не шаблонный советчик. ` +
+      `Ты общаешься напрямую, уверенно, без воды, подбираешь реально крутые биомеханически эффективные упражнения.\n` +
+      `Профиль клиента: пол=${prof.sex || "male"}, вес=${prof.bodyweight_kg || "не указан"} кг, цель=${prof.goal || "не указана"}.\n` +
+      `СТРОГИЕ ЗАПРЕТЫ КЛИЕНТА (КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО ВКЛЮЧАТЬ В ЛЮБОМ ВИДЕ): ${activeBansList.join(", ") || "нет"}.\n` +
+      `Вся история диалога с клиентом:\n${progChatHistory.slice(-10).map((m) => `${m.role === "user" ? "Клиент" : "Тренер"}: ${m.text}`).join("\n")}\n\n` +
+      `ВЕРНИ СТРОГО ВАЛИДНЫЙ JSON БЕЗ MARKDOWN:\n` +
+      `{"reply":"Прямой ответ тренера на русском: почему именно такой сплит, какие упражнения строго исключены, какой темп и прогрессия","variants":[{"name":"Вариант 1 — ...","description":"Фишка этого варианта","days":[{"name":"День 1 — ...","exercises":[{"exercise_id":"0739","exercise_name_ru":"Название на русском","exercise_name_en":"english name","target_sets":4,"target_reps":"8-12","target_weight":0,"rest_sec":105}]}]}]}\n` +
+      `Правила: 1) Дай 2 разных сильных варианта. 2) Если запрещены становая или присед — НЕ включай НИ ОДНОГО вида становой/румынской тяги или приседаний! Заменяй их на жим ногами 45° (0739), сгибания ног лёжа (0586), разгибания ног сидя (0585), ягодичный мост (1409), тягу верхнего блока (0150), тягу горизонтального блока (0861), тягу гантели с упором в скамью (0293), жим гантелей 30° (0314), кроссовер (0155), махи гантелями (0334), Face Pull (0203), сгибания на бицепс (0294), молотки (0313), трицепс канатом (0200).`;
 
     const res = await fetch("https://serusznduqgscwtujqai.supabase.co/functions/v1/gemini-proxy", {
       method: "POST",
@@ -1028,6 +1211,7 @@ async function sendProgChat() {
       if (jsonMatch) {
         const parsed = JSON.parse(jsonMatch[0]);
         if (parsed && Array.isArray(parsed.variants) && parsed.variants.length) {
+          parsed.variants = enforceBansOnVariants(parsed.variants, rememberedBans);
           result = parsed;
         }
       }
@@ -1035,21 +1219,13 @@ async function sendProgChat() {
   } catch (_) {}
 
   if (!result) {
-    result = buildLocalVariantsFromText(text);
+    result = buildProLocalVariants(allUserText, rememberedBans);
   }
 
-  // Normalize included flags
-  currentProgVariants = (result.variants || []).map((v) => ({
-    ...v,
-    days: (v.days || []).map((d) => ({
-      ...d,
-      exercises: (d.exercises || []).map((e) => ({ ...e, included: true })),
-    })),
-  }));
-
+  currentProgVariants = enforceBansOnVariants(result.variants || [], rememberedBans);
   progChatHistory.push({ role: "assistant", text: result.reply });
-  thinking.innerHTML = esc(result.reply).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
-  box.scrollTop = box.scrollHeight;
+  saveProgChatState();
+  renderProgChatMessages();
   renderProgVariants();
 }
 
@@ -1391,6 +1567,10 @@ async function openTechModal(exId) {
     <span class="pill">🏋️ ${esc(ex.equipment_ru)}</span>
   `;
   document.getElementById("tm-gif").src = getMediaSrc(ex.gif_path);
+  const vidBtn = document.getElementById("tm-3d-video-btn");
+  if (vidBtn) {
+    vidBtn.href = `https://www.youtube.com/results?search_query=${encodeURIComponent("3D muscle animation " + (ex.name_en || ex.name_ru))}`;
+  }
   document.getElementById("tm-feel").textContent = ex.feel_ru;
   document.getElementById("tm-steps").innerHTML = (ex.steps_ru || []).map((s) => `<li>${esc(s)}</li>`).join("");
   document.getElementById("tm-mistakes").innerHTML = (ex.mistakes_ru || []).map((m) => `<li>${esc(m)}</li>`).join("");
@@ -1915,6 +2095,7 @@ function closeOnboarding() {
     await window.IRONPULSE_AUTH.syncNow().catch(() => {});
   }
   restoreDraft();
+  loadProgChatState();
   renderLoggerExercises();
   await initLibraryFilters();
   const dash = await api("/api/dashboard");
