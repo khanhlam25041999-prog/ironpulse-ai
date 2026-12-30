@@ -878,6 +878,268 @@ async function deleteProgramExercise(id) {
   loadPrograms();
 }
 
+// ---------------- AI PROGRAM ARCHITECT CHAT & VARIANT PICKER ----------------
+const progChatHistory = [];
+let currentProgVariants = [];
+
+function sendProgPrompt(text) {
+  document.getElementById("prog-chat-input").value = text;
+  sendProgChat();
+}
+
+function buildLocalVariantsFromText(userText) {
+  const ql = userText.toLowerCase();
+  const daysMatch = ql.match(/([2-5])\s*(раз|дн|трен)/);
+  const daysCount = daysMatch ? parseInt(daysMatch[1], 10) : 3;
+  const isHome = /дом|гантел/.test(ql);
+  const isBw = /турник|свой вес|брусь/.test(ql);
+  const noBack = /поясниц|грыж|протруз|станов.*нельз|без станов|спин.*бол/.test(ql);
+  const noKnees = /колен|присед.*нельз|без присед/.test(ql);
+  const noShoulders = /плеч.*бол|жим.*нельз/.test(ql);
+  const isFatloss = /похуд|рельеф|сушк|жир/.test(ql);
+  const isStrength = /сил|веса/.test(ql);
+  const repRange = isFatloss ? "12-15" : isStrength ? "5-6" : "8-12";
+  const rest = isFatloss ? 75 : isStrength ? 150 : 110;
+
+  const ex = (id, ru, en, sets = 3, reps = repRange) => ({
+    exercise_id: id,
+    exercise_name_ru: ru,
+    exercise_name_en: en,
+    target_sets: sets,
+    target_reps: reps,
+    target_weight: 0,
+    rest_sec: rest,
+    included: true,
+  });
+
+  const chest = noShoulders
+    ? [ex("0314", "Жим гантелей на наклонной 30° (щадящий угол)", "dumbbell incline bench press", 4), ex("0308", "Разведение гантелей лёжа", "dumbbell fly", 3)]
+    : isHome
+    ? [ex("0289", "Жим гантелей лёжа на горизонтальной скамье", "dumbbell bench press", 4), ex("0314", "Жим гантелей на наклонной скамье", "dumbbell incline bench press", 3)]
+    : isBw
+    ? [ex("0662", "Отжимания от пола", "push-up", 4), ex("0251", "Отжимания на брусьях (грудь)", "chest dip", 3)]
+    : [ex("0025", "Жим штанги лёжа на горизонтальной скамье", "barbell bench press", 4), ex("0047", "Жим штанги лёжа на наклонной скамье", "barbell incline bench press", 3)];
+
+  const back = noBack
+    ? [ex("0652", "Подтягивания на турнике (без нагрузки на поясницу)", "pull-up", 4), ex("0293", "Тяга гантели с упором рукой в скамью", "dumbbell bent over row", 4)]
+    : isHome
+    ? [ex("0293", "Тяга гантели в наклоне", "dumbbell bent over row", 4), ex("0406", "Шраги с гантелями", "dumbbell shrug", 3)]
+    : [ex("0027", "Тяга штанги в наклоне", "barbell bent over row", 4), ex("0652", "Подтягивания на турнике", "pull-up", 3)];
+
+  const legs = noKnees
+    ? [ex("0085", "Румынская тяга (щадящая для коленей)", "barbell romanian deadlift", 4), ex("0001", "Подъёмы корпуса на пресс", "3/4 sit-up", 3, "15-20")]
+    : noBack
+    ? [ex("0739", "Жим ногами 45° (спина прижата, без осевой нагрузки)", "sled 45° leg press", 4), ex("0336", "Выпады с гантелями", "dumbbell lunge", 3)]
+    : isHome
+    ? [ex("0336", "Выпады с гантелями", "dumbbell lunge", 4), ex("0300", "Становая тяга с гантелями", "dumbbell deadlift", 3)]
+    : [ex("0043", "Приседания со штангой (глубокие)", "barbell full squat", 4), ex("0085", "Румынская тяга со штангой", "barbell romanian deadlift", 3)];
+
+  const arms = [
+    ex("0334", "Махи гантелями в стороны (плечи)", "dumbbell lateral raise", 3, "12-15"),
+    ex("0294", "Сгибания рук с гантелями на бицепс", "dumbbell biceps curl", 3, "10-12"),
+    ex("0313", "Сгибания «Молотки» с гантелями", "dumbbell hammer curl", 3, "10-12"),
+    ex("0001", "Подъёмы корпуса на пресс", "3/4 sit-up", 3, "15-20"),
+  ];
+
+  const notes = [];
+  if (noBack) notes.push("исключены становая тяга и осевые приседания ради поясницы");
+  if (noKnees) notes.push("убраны глубокие приседы ради коленей");
+  if (noShoulders) notes.push("выбраны безопасные углы с гантелями ради плеч");
+
+  const v1Days =
+    daysCount === 4
+      ? [
+          { name: "День 1 — Верх (Грудь + Плечи)", exercises: [...chest, arms[0]] },
+          { name: "День 2 — Низ и Пресс", exercises: [...legs, arms[3]] },
+          { name: "День 3 — Верх (Спина + Руки)", exercises: [...back, arms[1], arms[2]] },
+          { name: "День 4 — Фулбоди / Добивка акцентов", exercises: [chest[0], back[0], arms[0], arms[3]] },
+        ]
+      : [
+          { name: "День 1 — Грудь, Плечи, Пресс", exercises: [...chest, arms[0], arms[3]] },
+          { name: "День 2 — Спина и Руки", exercises: [...back, arms[1], arms[2]] },
+          { name: "День 3 — Ноги и Кор", exercises: [...legs, arms[3]] },
+        ].slice(0, daysCount);
+
+  const v2Days = [
+    { name: "День 1 — Тяни / Толкай A (Грудь + Спина)", exercises: [chest[0], back[0], arms[0], arms[1]] },
+    { name: "День 2 — Ноги + Руки + Пресс", exercises: [...legs, arms[2], arms[3]] },
+    { name: "День 3 — Тяни / Толкай B (Объём и рельеф)", exercises: [chest[1] || chest[0], back[1] || back[0], arms[0], arms[3]] },
+  ].slice(0, Math.min(daysCount, 3));
+  if (daysCount >= 4) {
+    v2Days.push({ name: "День 4 — Специализация (Плечи, Руки, Кор)", exercises: [arms[0], arms[1], arms[2], arms[3]] });
+  }
+
+  return {
+    reply:
+      `Подобрал 2 варианта программы на ${daysCount} дня в неделю` +
+      (notes.length ? ` (${notes.join("; ")})` : "") +
+      `. Ниже можно снять галочки с лишних упражнений, перенести любое упражнение в нужный день и сохранить понравившийся вариант!`,
+    variants: [
+      {
+        name: `Вариант 1 — Классический сплит (${daysCount} дн/нед)`,
+        description: "Сбалансированное распределение по группам мышц — удобно отслеживать прогресс весов.",
+        days: v1Days,
+      },
+      {
+        name: `Вариант 2 — Антагонисты + Акцент на верх (${v2Days.length} дн/нед)`,
+        description: "Чередование жимов и тяг в одной тренировке — отличный пампинг и экономия времени (~45 мин).",
+        days: v2Days,
+      },
+    ],
+  };
+}
+
+async function sendProgChat() {
+  const inp = document.getElementById("prog-chat-input");
+  const text = inp.value.trim();
+  if (!text) return;
+  inp.value = "";
+
+  const box = document.getElementById("prog-chat-messages");
+  box.innerHTML += `<div class="chat-msg user">${esc(text)}</div>`;
+  const thinking = document.createElement("div");
+  thinking.className = "chat-msg ai";
+  thinking.textContent = "🧠 Нейросеть анализирует ваши пожелания и ограничения, собирает варианты...";
+  box.appendChild(thinking);
+  box.scrollTop = box.scrollHeight;
+
+  progChatHistory.push({ role: "user", text });
+
+  let result = null;
+  try {
+    const prof = state.profile || {};
+    const prompt =
+      `Ты — элитный фитнес-тренер и архитектор тренировочных программ IronPulse AI. ` +
+      `Профиль атлета: пол=${prof.sex || "male"}, вес=${prof.bodyweight_kg || "не указан"} кг, цель=${prof.goal || "не указана"}, травмы=${(prof.injuries || []).join(", ") || "нет"}.\n` +
+      `История диалога:\n${progChatHistory.slice(-6).map((m) => `${m.role}: ${m.text}`).join("\n")}\n\n` +
+      `ВЕРНИ СТРОГО ВАЛИДНЫЙ JSON БЕЗ MARKDOWN-ОБЁРТКИ следующего формата:\n` +
+      `{"reply":"Краткий ответ на русском: что учёл, что исключил и чем отличаются варианты","variants":[{"name":"Вариант 1 — ...","description":"Короткое описание","days":[{"name":"День 1 — ...","exercises":[{"exercise_id":"0025","exercise_name_ru":"Название на русском","exercise_name_en":"english name","target_sets":3,"target_reps":"8-12","target_weight":0,"rest_sec":90}]}]}]}\n` +
+      `Дай ровно 2 разных продуманных варианта программ, строго соблюдая все ограничения и пожелания пользователя. Используй реальные exercise_id из стандартной базы если знаешь (0025 жим штанги, 0289 жим гантелей, 0314 жим гантелей наклон, 0043 присед, 0739 жим ногами 45, 0085 румынская тяга, 0027 тяга штанги, 0293 тяга гантели, 0652 подтягивания, 0334 махи гантелями, 0294 сгибания на бицепс, 0313 молотки, 0336 выпады, 0001 пресс), иначе пустую строку "".`;
+
+    const res = await fetch("https://serusznduqgscwtujqai.supabase.co/functions/v1/gemini-proxy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: "sb_publishable_FUpV18p_CWwhbUMq4vEXng_MHroJtD6" },
+      body: JSON.stringify({ prompt, userApiKey: prof.gemini_api_key || "" }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const raw = String(data?.text || "").trim();
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (parsed && Array.isArray(parsed.variants) && parsed.variants.length) {
+          result = parsed;
+        }
+      }
+    }
+  } catch (_) {}
+
+  if (!result) {
+    result = buildLocalVariantsFromText(text);
+  }
+
+  // Normalize included flags
+  currentProgVariants = (result.variants || []).map((v) => ({
+    ...v,
+    days: (v.days || []).map((d) => ({
+      ...d,
+      exercises: (d.exercises || []).map((e) => ({ ...e, included: true })),
+    })),
+  }));
+
+  progChatHistory.push({ role: "assistant", text: result.reply });
+  thinking.innerHTML = esc(result.reply).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+  box.scrollTop = box.scrollHeight;
+  renderProgVariants();
+}
+
+function renderProgVariants() {
+  const stage = document.getElementById("prog-variants-stage");
+  if (!currentProgVariants.length) {
+    stage.classList.add("hidden");
+    return;
+  }
+  stage.classList.remove("hidden");
+
+  stage.innerHTML = `
+    <div style="font-weight:800;font-size:15px;margin-bottom:10px;">🎯 Предложенные варианты — отметьте нужные упражнения и выберите, что куда перенести:</div>
+    <div class="grid-2">
+      ${currentProgVariants.map((v, vIdx) => `
+        <div class="variant-card">
+          <div style="font-weight:800;font-size:16px;color:var(--accent-bright);">${esc(v.name)}</div>
+          <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${esc(v.description || "")}</div>
+
+          ${(v.days || []).map((d, dIdx) => `
+            <div class="variant-day-box">
+              <div style="font-weight:700;font-size:13.5px;margin-bottom:6px;">${esc(d.name)}</div>
+              ${(d.exercises || []).length ? d.exercises.map((ex, eIdx) => `
+                <div class="variant-ex-row">
+                  <label>
+                    <input type="checkbox" ${ex.included !== false ? "checked" : ""} onchange="toggleVariantEx(${vIdx},${dIdx},${eIdx},this.checked)" />
+                    <span>
+                      <strong>${esc(ex.exercise_name_ru)}</strong>
+                      <span style="color:var(--text-dim);font-size:11.5px;"> · ${ex.target_sets}×${esc(ex.target_reps)}</span>
+                    </span>
+                  </label>
+                  <div class="row" style="gap:5px;">
+                    ${ex.exercise_id ? `<button class="btn btn-sm" style="padding:3px 7px;" onclick="openTechModal('${esc(ex.exercise_id)}')" title="Посмотреть технику">🎬</button>` : ""}
+                    <select onchange="moveVariantEx(${vIdx},${dIdx},${eIdx},this.value)" title="Перенести в другой день">
+                      ${v.days.map((optD, optIdx) => `<option value="${optIdx}" ${optIdx === dIdx ? "selected" : ""}>День ${optIdx + 1}</option>`).join("")}
+                    </select>
+                  </div>
+                </div>
+              `).join("") : `<div style="font-size:12px;color:var(--text-dim);">Нет упражнений в этом дне</div>`}
+            </div>
+          `).join("")}
+
+          <button class="btn btn-primary mt-12" style="width:100%;" onclick="saveSelectedVariant(${vIdx})">✅ Выбрать и сохранить этот вариант</button>
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
+function toggleVariantEx(vIdx, dIdx, eIdx, checked) {
+  currentProgVariants[vIdx].days[dIdx].exercises[eIdx].included = checked;
+}
+
+function moveVariantEx(vIdx, fromDayIdx, eIdx, toDayIdxStr) {
+  const toDayIdx = parseInt(toDayIdxStr, 10);
+  if (isNaN(toDayIdx) || toDayIdx === fromDayIdx) return;
+  const [ex] = currentProgVariants[vIdx].days[fromDayIdx].exercises.splice(eIdx, 1);
+  currentProgVariants[vIdx].days[toDayIdx].exercises.push(ex);
+  renderProgVariants();
+  toast(`Перенесено в День ${toDayIdx + 1}`);
+}
+
+async function saveSelectedVariant(vIdx) {
+  const v = currentProgVariants[vIdx];
+  if (!v) return;
+  const cleanDays = (v.days || []).map((d) => ({
+    name: d.name,
+    focus: d.focus || "",
+    exercises: (d.exercises || []).filter((e) => e.included !== false),
+  })).filter((d) => d.exercises.length > 0);
+
+  if (!cleanDays.length) {
+    toast("Отметьте хотя бы одно упражнение!");
+    return;
+  }
+
+  await api("/api/programs", {
+    method: "POST",
+    body: JSON.stringify({
+      name: v.name,
+      description: v.description || "Собрано в ИИ-Конструкторе программ",
+      days_per_week: cleanDays.length,
+      days: cleanDays,
+    }),
+  });
+  toast(`✅ Программа «${v.name}» сохранена в Мои программы!`);
+  document.getElementById("prog-variants-stage").classList.add("hidden");
+  loadPrograms();
+}
+
 // ---------------- AI STRENGTH LAB ----------------
 async function loadProfile() {
   const p = await api("/api/profile");
