@@ -122,6 +122,7 @@ function switchView(view) {
   if (view === "journal") { loadProgramsForSelect(); loadWorkoutsHistory(); }
   if (view === "programs") loadPrograms();
   if (view === "ai") { loadProfile(); loadAIStrength(); runQuick1RM(); }
+  if (view === "scanner") { loadProfile().then(() => calcBodyFatNow()); }
   if (view === "library" && state.libItems.length === 0) loadLibrary(true);
 }
 
@@ -188,8 +189,8 @@ async function loadDashboard() {
       <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;">
         <defs>
           <linearGradient id="barGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#22c55e" />
-            <stop offset="100%" stop-color="#06b6d4" />
+            <stop offset="0%" stop-color="#ff1e3c" />
+            <stop offset="100%" stop-color="#880018" />
           </linearGradient>
         </defs>
         ${bars}
@@ -217,7 +218,7 @@ async function loadDashboard() {
   const bws = data.bodyweight_logs || [];
   document.getElementById("dash-bw-latest").textContent = `${data.profile.bodyweight_kg} кг`;
   document.getElementById("quick-bw-input").placeholder = `Вес сегодня (текущий ${data.profile.bodyweight_kg} кг)`;
-  renderLineChart("dash-bw-chart", bws.map((b) => ({ label: b.date.slice(5), value: b.weight_kg })), "кг", "#06b6d4");
+  renderLineChart("dash-bw-chart", bws.map((b) => ({ label: b.date.slice(5), value: b.weight_kg })), "кг", "#ff1e3c");
 
   // Top Lifts
   const liftsEl = document.getElementById("dash-top-lifts");
@@ -806,9 +807,10 @@ async function generateAIProgram() {
   const goal = document.getElementById("aip-goal").value;
   const days_per_week = parseInt(document.getElementById("aip-days").value, 10) || 3;
   const equipment = document.getElementById("aip-equip").value;
+  const injuries = [...document.querySelectorAll("#aip-injuries input:checked")].map((i) => i.value);
   const res = await api("/api/ai/generate-program", {
     method: "POST",
-    body: JSON.stringify({ goal, days_per_week, equipment }),
+    body: JSON.stringify({ goal, days_per_week, equipment, injuries }),
   });
   closeModal("ai-program-modal");
   toast(`⚡ Создана ИИ-программа: ${res.name}`);
@@ -865,15 +867,23 @@ async function deleteProgramExercise(id) {
 async function loadProfile() {
   const p = await api("/api/profile");
   state.profile = p;
-  document.getElementById("prof-name").value = p.name || "";
-  document.getElementById("prof-sex").value = p.sex || "male";
-  document.getElementById("prof-bw").value = p.bodyweight_kg || 78;
-  document.getElementById("prof-goal").value = p.goal || "";
-  document.getElementById("prof-gemini").value = p.gemini_api_key || "";
-  document.getElementById("ai-chat-mode").textContent = p.gemini_api_key ? "Gemini AI + Локальный" : "Локальный ИИ";
+  if (document.getElementById("prof-name")) document.getElementById("prof-name").value = p.name || "";
+  if (document.getElementById("prof-sex")) document.getElementById("prof-sex").value = p.sex || "male";
+  if (document.getElementById("prof-bw")) document.getElementById("prof-bw").value = p.bodyweight_kg || 78;
+  if (document.getElementById("prof-goal")) document.getElementById("prof-goal").value = p.goal || "";
+  if (document.getElementById("prof-gemini")) document.getElementById("prof-gemini").value = p.gemini_api_key || "";
+  const inj = Array.isArray(p.injuries) ? p.injuries : [];
+  document.querySelectorAll("#prof-injuries input").forEach((cb) => { cb.checked = inj.includes(cb.value); });
+  document.querySelectorAll("#aip-injuries input").forEach((cb) => { cb.checked = inj.includes(cb.value); });
+  if (document.getElementById("bf-weight")) document.getElementById("bf-weight").value = p.bodyweight_kg || 78;
+  if (document.getElementById("bf-sex")) document.getElementById("bf-sex").value = p.sex || "male";
+  if (document.getElementById("ai-chat-mode")) {
+    document.getElementById("ai-chat-mode").textContent = p.gemini_api_key ? "Gemini AI + Локальный" : "Встроенный ИИ";
+  }
 }
 
 async function saveProfile() {
+  const injuries = [...document.querySelectorAll("#prof-injuries input:checked")].map((i) => i.value);
   await api("/api/profile", {
     method: "POST",
     body: JSON.stringify({
@@ -881,10 +891,11 @@ async function saveProfile() {
       sex: document.getElementById("prof-sex").value,
       bodyweight_kg: parseFloat(document.getElementById("prof-bw").value) || 78,
       goal: document.getElementById("prof-goal").value,
+      injuries,
       gemini_api_key: document.getElementById("prof-gemini").value.trim(),
     }),
   });
-  toast("✅ Профиль обновлён");
+  toast("✅ Профиль и ограничения сохранены");
   loadProfile();
   loadAIStrength();
 }
@@ -1217,13 +1228,183 @@ function openExerciseProgressModal(idx) {
     "pm-chart",
     (ex.history || []).map((h) => ({ label: h.date.slice(5), value: h.best_1rm })),
     "кг",
-    "#22c55e"
+    "#ff1e3c"
   );
   document.getElementById("pm-rec").innerHTML = `
     <div style="font-weight:700;margin-bottom:4px;">🧠 ИИ-рекомендация на следующую тренировку: ${ex.next_target.weight_kg} кг × ${ex.next_target.reps}</div>
     <div style="font-size:13px;color:var(--text-muted);">${esc(ex.recommendation)}</div>
   `;
   document.getElementById("progress-modal").classList.add("open");
+}
+
+// ---------------- CAMERA BODY FAT SCANNER ----------------
+let camStream = null;
+let capturedPhotoBase64 = null;
+
+async function startBodyCamera() {
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+    const v = document.getElementById("cam-video");
+    v.srcObject = camStream;
+    v.classList.remove("hidden");
+    document.getElementById("cam-preview").classList.add("hidden");
+    document.getElementById("cam-placeholder").classList.add("hidden");
+    document.getElementById("cam-snap-btn").classList.remove("hidden");
+    document.getElementById("cam-stop-btn").classList.remove("hidden");
+  } catch (e) {
+    toast("Камера недоступна — загрузите фото кнопкой «📁 Загрузить фото»");
+  }
+}
+
+function stopBodyCamera() {
+  if (camStream) {
+    camStream.getTracks().forEach((t) => t.stop());
+    camStream = null;
+  }
+  document.getElementById("cam-video").classList.add("hidden");
+  document.getElementById("cam-snap-btn").classList.add("hidden");
+  document.getElementById("cam-stop-btn").classList.add("hidden");
+}
+
+function captureBodyPhoto() {
+  const v = document.getElementById("cam-video");
+  const c = document.getElementById("cam-canvas");
+  c.width = v.videoWidth || 640;
+  c.height = v.videoHeight || 480;
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  const dataUrl = c.toDataURL("image/jpeg", 0.85);
+  capturedPhotoBase64 = dataUrl.split(",")[1];
+  const img = document.getElementById("cam-preview");
+  img.src = dataUrl;
+  img.classList.remove("hidden");
+  stopBodyCamera();
+  toast("📸 Снимок сделан! Нажмите «Проанализировать фото»");
+}
+
+function handlePhotoUpload(ev) {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = reader.result;
+    capturedPhotoBase64 = String(dataUrl).split(",")[1];
+    const img = document.getElementById("cam-preview");
+    img.src = dataUrl;
+    img.classList.remove("hidden");
+    document.getElementById("cam-placeholder").classList.add("hidden");
+    stopBodyCamera();
+    toast("📸 Фото загружено! Нажмите «Проанализировать фото»");
+  };
+  reader.readAsDataURL(file);
+}
+
+function calcBodyFatNow() {
+  const sex = document.getElementById("bf-sex").value;
+  const wt = parseFloat(document.getElementById("bf-weight").value) || 0;
+  const h = parseFloat(document.getElementById("bf-height").value) || 0;
+  const neck = parseFloat(document.getElementById("bf-neck").value) || 0;
+  const waist = parseFloat(document.getElementById("bf-waist").value) || 0;
+  const hip = parseFloat(document.getElementById("bf-hip").value) || 0;
+  document.getElementById("bf-hip-wrap").style.opacity = sex === "female" ? "1" : "0.45";
+
+  const box = document.getElementById("bf-result");
+  if (wt < 30 || h < 120 || neck < 20 || waist <= neck) {
+    box.innerHTML = `<div style="color:var(--text-dim);">Введите корректные замеры (талия должна быть больше шеи).</div>`;
+    return;
+  }
+
+  let bf = 0;
+  if (sex === "female") {
+    if (waist + hip <= neck) return;
+    bf = 495 / (1.29579 - 0.35004 * Math.log10(waist + hip - neck) + 0.221 * Math.log10(h)) - 450;
+  } else {
+    bf = 495 / (1.0324 - 0.19077 * Math.log10(waist - neck) + 0.15456 * Math.log10(h)) - 450;
+  }
+  bf = Math.max(4, Math.min(50, Math.round(bf * 10) / 10));
+  const fatKg = Math.round((wt * bf / 100) * 10) / 10;
+  const leanKg = Math.round((wt - fatKg) * 10) / 10;
+  const hm = h / 100;
+  const ffmi = Math.round((leanKg / (hm * hm)) * 10) / 10;
+
+  let cat = "Норма", advice = "";
+  if (sex === "male") {
+    if (bf < 10) { cat = "Соревновательный рельеф"; advice = "Очень низкий жир. Оптимально плавный набор (+250 ккал) для роста силовых."; }
+    else if (bf < 15) { cat = "Атлетичная форма"; advice = "Идеальная база для сухого набора массы (+200–300 ккал, белок 1.8–2.2 г/кг)."; }
+    else if (bf < 20) { cat = "Фитнес / умеренный"; advice = "Можно делать рекомпозицию (поддержка калорий) или лёгкую сушку (-300 ккал) до 13–14%."; }
+    else { cat = "Избыток жира"; advice = "Лучше сначала сжечь жир (-400–500 ккал, белок 2 г/кг сухой массы, силовые 3–4 раза/нед)."; }
+  } else {
+    if (bf < 18) { cat = "Атлетичный рельеф"; advice = "Низкий % жира. Поддержка или лёгкий профицит для роста мышц."; }
+    else if (bf < 24) { cat = "Фитнес-форма"; advice = "Отличный баланс для силы и гипертрофии."; }
+    else if (bf < 30) { cat = "Норма"; advice = "Рекомпозиция или мягкий дефицит (-300 ккал) с силовыми тренировками."; }
+    else { cat = "Избыток жира"; advice = "Дефицит -400 ккал + силовые 3 раза/нед + 8–10 тыс. шагов."; }
+  }
+
+  const proteinG = Math.round(leanKg * 2.1);
+  box.innerHTML = `
+    <div class="grid-3">
+      <div class="kpi-card">
+        <div class="kpi-label">Процент жира</div>
+        <div class="kpi-value text-accent">${bf}%</div>
+        <div class="kpi-sub">${cat}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Сухая масса</div>
+        <div class="kpi-value">${leanKg} кг</div>
+        <div class="kpi-sub">Жир: ${fatKg} кг</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Индекс FFMI</div>
+        <div class="kpi-value text-cyan">${ffmi}</div>
+        <div class="kpi-sub">${ffmi >= 22 ? "Высокая мышечность" : ffmi >= 19.5 ? "Выше среднего" : "Есть большой запас роста"}</div>
+      </div>
+    </div>
+    <div class="insight-box success mt-12">
+      <div style="font-weight:800;margin-bottom:4px;">🎯 Честный вердикт</div>
+      <div style="font-size:13px;color:var(--text-muted);">${advice} Рекомендуемая норма белка: <strong>${proteinG} г/день</strong>.</div>
+    </div>
+  `;
+}
+
+async function analyzeBodyPhotoAI() {
+  const out = document.getElementById("cam-ai-result");
+  if (!capturedPhotoBase64) {
+    toast("Сначала сделайте снимок с камеры или загрузите фото!");
+    return;
+  }
+  const key = (state.profile?.gemini_api_key || "").trim();
+  if (!key) {
+    out.innerHTML = `
+      <div class="insight-box warning">
+        <div style="font-weight:800;margin-bottom:4px;">🔑 Нужен Gemini API Key для анализа фото нейросетью</div>
+        <div style="font-size:12.5px;color:var(--text-muted);">
+          Мы не рисуем «фейковые» цифры от балды. Чтобы нейросеть реально посмотрела ваше фото (видимый % жира, пропорции, осанку и отстающие мышцы), вставьте бесплатный ключ Gemini API во вкладке <strong>«🧠 ИИ-Силовые» → Профиль атлета</strong>. А точный расчёт справа (US Navy + FFMI) работает прямо сейчас без ключа!
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  out.innerHTML = `<div class="insight-box info">🧠 Нейросеть Gemini Vision анализирует фото...</div>`;
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{
+          role: "user",
+          parts: [
+            { text: "Ты честный спортивный аналитик и тренер. Оцени фото тела объективно, без лести и без воды на русском языке: 1) Примерный диапазон % жира (честно укажи погрешность ±3% по фото), 2) Видимый уровень мышечной массы и пропорции (плечи/талия/руки/грудь), 3) На что сделать акцент в тренировках и питании (сушка / рекомпозиция / набор). Если на фото не видно тела для оценки, скажи об этом прямо." },
+            { inline_data: { mime_type: "image/jpeg", data: capturedPhotoBase64 } }
+          ]
+        }]
+      })
+    });
+    const data = await res.json();
+    const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text || "Не удалось получить ответ от Gemini Vision.";
+    out.innerHTML = `<div class="insight-box success" style="white-space:pre-wrap;font-size:13px;">${esc(txt).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")}</div>`;
+  } catch (err) {
+    out.innerHTML = `<div class="insight-box warning">Ошибка запроса к Gemini Vision: ${esc(err.message)}</div>`;
+  }
 }
 
 // ---------------- INIT ----------------
