@@ -1393,39 +1393,36 @@ async function analyzeBodyPhotoAI() {
     return;
   }
   const key = (state.profile?.gemini_api_key || "").trim();
-  if (!key) {
-    out.innerHTML = `
-      <div class="insight-box warning">
-        <div style="font-weight:800;margin-bottom:4px;">🔑 Нужен Gemini API Key для анализа фото нейросетью</div>
-        <div style="font-size:12.5px;color:var(--text-muted);">
-          Мы не рисуем «фейковые» цифры от балды. Чтобы нейросеть реально посмотрела ваше фото (видимый % жира, пропорции, осанку и отстающие мышцы):<br/>
-          1) Откройте <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:#ff4763;font-weight:700;text-decoration:underline;">Google AI Studio (бесплатный ключ) ↗</a> и нажмите <strong>Create API key</strong>.<br/>
-          2) Скопируйте ключ (<code>AIza...</code>) и вставьте его во вкладке <strong>«🧠 ИИ-Силовые» → Профиль атлета → Gemini API Key</strong> → Сохранить.<br/>
-          А точный расчёт справа (US Navy + FFMI) работает прямо сейчас без ключа!
-        </div>
-      </div>
-    `;
-    return;
-  }
+  const prompt = "Ты честный спортивный аналитик и тренер. Оцени фото тела объективно, без лести и без воды на русском языке: 1) Примерный диапазон % жира (честно укажи погрешность ±3% по фото), 2) Видимый уровень мышечной массы и пропорции (плечи/талия/руки/грудь), 3) На что сделать акцент в тренировках и питании (сушка / рекомпозиция / набор). Если на фото не видно тела для оценки, скажи об этом прямо.";
 
   out.innerHTML = `<div class="insight-box info">🧠 Нейросеть Gemini Vision анализирует фото...</div>`;
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
+    const res = await fetch("https://serusznduqgscwtujqai.supabase.co/functions/v1/gemini-proxy", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        apikey: "sb_publishable_FUpV18p_CWwhbUMq4vEXng_MHroJtD6",
+      },
       body: JSON.stringify({
-        contents: [{
-          role: "user",
-          parts: [
-            { text: "Ты честный спортивный аналитик и тренер. Оцени фото тела объективно, без лести и без воды на русском языке: 1) Примерный диапазон % жира (честно укажи погрешность ±3% по фото), 2) Видимый уровень мышечной массы и пропорции (плечи/талия/руки/грудь), 3) На что сделать акцент в тренировках и питании (сушка / рекомпозиция / набор). Если на фото не видно тела для оценки, скажи об этом прямо." },
-            { inline_data: { mime_type: "image/jpeg", data: capturedPhotoBase64 } }
-          ]
-        }]
-      })
+        prompt,
+        imageBase64: capturedPhotoBase64,
+        mimeType: "image/jpeg",
+        userApiKey: key,
+      }),
     });
     const data = await res.json();
-    const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text || "Не удалось получить ответ от Gemini Vision.";
-    out.innerHTML = `<div class="insight-box success" style="white-space:pre-wrap;font-size:13px;">${esc(txt).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")}</div>`;
+    if (!res.ok || !data?.text) {
+      out.innerHTML = `
+        <div class="insight-box warning">
+          <div style="font-weight:800;margin-bottom:4px;">🔑 Ключ Gemini ещё не сохранён на сервере</div>
+          <div style="font-size:12.5px;color:var(--text-muted);">
+            Добавьте секрет <code>GEMINI_API_KEY</code> в <a href="https://supabase.com/dashboard/project/serusznduqgscwtujqai/functions/secrets" target="_blank" rel="noopener" style="color:#ff4763;font-weight:700;text-decoration:underline;">Supabase Secrets ↗</a> (чтобы работало у всех без ввода ключа) или вставьте его в «🧠 ИИ-Силовые» → Профиль.
+          </div>
+        </div>
+      `;
+      return;
+    }
+    out.innerHTML = `<div class="insight-box success" style="white-space:pre-wrap;font-size:13px;">${esc(data.text).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")}</div>`;
   } catch (err) {
     out.innerHTML = `<div class="insight-box warning">Ошибка запроса к Gemini Vision: ${esc(err.message)}</div>`;
   }
