@@ -3,7 +3,99 @@
 
 (function () {
   const GITHUB_MEDIA_BASE = "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/";
-  const DB_KEY = "ironpulse_static_db_v1";
+  const USERS_KEY = "ironpulse_users_v1";
+  const SESSION_KEY = "ironpulse_session_user_v1";
+  const LEGACY_DB_KEY = "ironpulse_static_db_v1";
+
+  function getActiveUser() {
+    return localStorage.getItem(SESSION_KEY) || "";
+  }
+
+  function getDBKeyForUser(username) {
+    return username ? `ironpulse_db_user_${username}` : LEGACY_DB_KEY;
+  }
+
+  async function hashPass(password) {
+    const enc = new TextEncoder().encode("ironpulse_salt_v1:" + password);
+    if (window.crypto && crypto.subtle) {
+      const buf = await crypto.subtle.digest("SHA-256", enc);
+      return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    // Simple fallback hash for non-secure contexts
+    let h = 2166136261;
+    for (let i = 0; i < enc.length; i++) { h ^= enc[i]; h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(16);
+  }
+
+  function loadUsersMap() {
+    try { return JSON.parse(localStorage.getItem(USERS_KEY) || "{}"); } catch (_) { return {}; }
+  }
+  function saveUsersMap(map) {
+    localStorage.setItem(USERS_KEY, JSON.stringify(map));
+  }
+
+  window.IRONPULSE_AUTH = {
+    getCurrentUser() {
+      const u = getActiveUser();
+      if (!u) return null;
+      const map = loadUsersMap();
+      return map[u] ? { username: u, displayName: map[u].displayName || u, createdAt: map[u].createdAt } : null;
+    },
+    async register(username, password, displayName = "") {
+      const clean = String(username || "").trim().toLowerCase().replace(/[^a-zа-яё0-9._@-]/gi, "");
+      if (clean.length < 3) throw new Error("Логин должен быть минимум 3 символа");
+      if (String(password || "").length < 4) throw new Error("Пароль должен быть минимум 4 символа");
+      const map = loadUsersMap();
+      if (map[clean]) throw new Error("Такой логин уже зарегистрирован. Нажмите «Войти».");
+      const passHash = await hashPass(password);
+      map[clean] = { passHash, displayName: (displayName || clean).trim(), createdAt: new Date().toISOString() };
+      saveUsersMap(map);
+      // Migrate guest data if this is the very first user on the device
+      const guestRaw = localStorage.getItem(LEGACY_DB_KEY);
+      const userDbKey = getDBKeyForUser(clean);
+      if (guestRaw && !localStorage.getItem(userDbKey)) {
+        const migrated = JSON.parse(guestRaw);
+        migrated.profile.name = displayName || clean;
+        localStorage.setItem(userDbKey, JSON.stringify(migrated));
+      } else if (!localStorage.getItem(userDbKey)) {
+        const fresh = seedDB(userDbKey, displayName || clean);
+        localStorage.setItem(userDbKey, JSON.stringify(fresh));
+      }
+      localStorage.setItem(SESSION_KEY, clean);
+      return this.getCurrentUser();
+    },
+    async login(username, password) {
+      const clean = String(username || "").trim().toLowerCase().replace(/[^a-zа-яё0-9._@-]/gi, "");
+      const map = loadUsersMap();
+      if (!map[clean]) throw new Error("Аккаунт не найден. Проверьте логин или зарегистрируйтесь.");
+      const passHash = await hashPass(password);
+      if (map[clean].passHash !== passHash) throw new Error("Неверный пароль.");
+      localStorage.setItem(SESSION_KEY, clean);
+      return this.getCurrentUser();
+    },
+    logout() {
+      localStorage.removeItem(SESSION_KEY);
+    },
+    exportBackup() {
+      const db = loadDB();
+      const user = this.getCurrentUser();
+      const payload = { version: 1, exportedAt: new Date().toISOString(), user: user?.username || "guest", db };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `ironpulse_backup_${user?.username || "guest"}_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+    },
+    importBackup(jsonText) {
+      const parsed = JSON.parse(jsonText);
+      const importedDb = parsed.db || parsed;
+      if (!importedDb || !importedDb.profile || !Array.isArray(importedDb.workouts)) {
+        throw new Error("Неверный формат файла бэкапа.");
+      }
+      saveDB(importedDb);
+      return true;
+    },
+  };
 
   let EXERCISES = [];
   let EXERCISES_BY_ID = {};
@@ -329,10 +421,10 @@
     return d.toISOString().slice(0, 10);
   }
 
-  function seedDB() {
+  function seedDB(targetKey = null, athleteName = "Атлет") {
     const db = {
       nextId: 100,
-      profile: { name: "Атлет", sex: "male", bodyweight_kg: 78, height_cm: 178, goal: "Сила и гипертрофия", experience: "Средний", gemini_api_key: "" },
+      profile: { name: athleteName, sex: "male", bodyweight_kg: 78, height_cm: 178, goal: "Сила и гипертрофия", experience: "Средний", injuries: [], gemini_api_key: "" },
       bodyweight_logs: [
         { id: 1, date: isoDaysAgo(14), weight_kg: 77.2 },
         { id: 2, date: isoDaysAgo(7), weight_kg: 77.6 },
@@ -421,20 +513,22 @@
         },
       ],
     };
-    localStorage.setItem(DB_KEY, JSON.stringify(db));
+    localStorage.setItem(targetKey || getDBKeyForUser(getActiveUser()), JSON.stringify(db));
     return db;
   }
 
   function loadDB() {
+    const key = getDBKeyForUser(getActiveUser());
     try {
-      const raw = localStorage.getItem(DB_KEY);
+      const raw = localStorage.getItem(key);
       if (raw) return JSON.parse(raw);
     } catch (_) {}
-    return seedDB();
+    const u = window.IRONPULSE_AUTH.getCurrentUser();
+    return seedDB(key, u ? u.displayName : "Атлет");
   }
 
   function saveDB(db) {
-    localStorage.setItem(DB_KEY, JSON.stringify(db));
+    localStorage.setItem(getDBKeyForUser(getActiveUser()), JSON.stringify(db));
   }
 
   function getAllSets(db) {
