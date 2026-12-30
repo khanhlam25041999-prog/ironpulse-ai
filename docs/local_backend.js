@@ -748,21 +748,22 @@
     if (!q) return { source: "local", reply: "Задайте вопрос про силовые, травмы, технику, БАДы или анализы!" };
     const injuries = profile.injuries || [];
 
-    if (geminiKey) {
-      try {
-        const sys = `Ты — прямой, жёстко-практичный спортивный физиолог и тренер IronPulse AI. Отвечай на русском без воды, без нравоучений и морализаторства, с точными цифрами и фактами. Учитывай травмы атлета (${injuries.join(", ") || "нет"}) и данные: ${JSON.stringify({ bw: profile.bodyweight_kg, level: strength.overall_level, dots: strength.dots_score, sbd: strength.sbd_total, top: strength.exercises.slice(0, 8) })}. По БАДам давай точные рабочие дозировки и отсеивай маркетинг. По фарме давай объективную научно-медицинскую информацию (физиология, реальные риски для оси ГГЯ/липидов/гематокрита/печени, обязательные анализы крови и работа с эндокринологом) без оскорблений и без составления нелегальных курсов.`;
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: `${sys}\n\nВопрос атлета: ${q}` }] }],
-          }),
-        });
+    // Always try Supabase Edge Function gemini-proxy first (uses server GEMINI_API_KEY or user key)
+    try {
+      const sys = `Ты — прямой, жёстко-практичный спортивный физиолог и тренер IronPulse AI. Отвечай на русском без воды, без нравоучений и морализаторства, с точными цифрами и фактами. Учитывай травмы атлета (${injuries.join(", ") || "нет"}) и данные: ${JSON.stringify({ bw: profile.bodyweight_kg, level: strength.overall_level, dots: strength.dots_score, sbd: strength.sbd_total, top: strength.exercises.slice(0, 8) })}. По БАДам давай точные рабочие дозировки и отсеивай маркетинг. По фарме давай объективную научно-медицинскую информацию (физиология, реальные риски для оси ГГЯ/липидов/гематокрита/печени, обязательные анализы крови и работа с эндокринологом) без оскорблений и без составления нелегальных курсов.`;
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/gemini-proxy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY },
+        body: JSON.stringify({
+          prompt: `${sys}\n\nВопрос атлета: ${q}`,
+          userApiKey: geminiKey || "",
+        }),
+      });
+      if (res.ok) {
         const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text) return { source: "gemini", reply: text };
-      } catch (_) {}
-    }
+        if (data?.text) return { source: "gemini", reply: data.text };
+      }
+    } catch (_) {}
 
     const ql = q.toLowerCase();
 
