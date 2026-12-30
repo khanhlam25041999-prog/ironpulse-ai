@@ -1629,14 +1629,17 @@ async function finishOnboarding() {
     (adjCal > 0 ? `<br/>Ориентир питания под вашу цель: <strong>~${adjCal} ккал/день</strong> и <strong>${prot} г белка</strong>.` : "");
 
   nextObSlide(5);
+  localStorage.setItem("ironpulse_ob_seen_v2", "1");
 }
 
 async function skipOnboarding() {
+  localStorage.setItem("ironpulse_ob_seen_v2", "1");
   await api("/api/profile", { method: "POST", body: JSON.stringify({ onboarding_done: true }) });
   closeOnboarding();
 }
 
 function closeOnboarding() {
+  localStorage.setItem("ironpulse_ob_seen_v2", "1");
   document.getElementById("onboarding-overlay").classList.remove("open");
   loadDashboard();
   loadPrograms();
@@ -1655,7 +1658,7 @@ function closeOnboarding() {
   const dash = await api("/api/dashboard");
   state.profile = dash.profile || {};
   await loadDashboard();
-  if (dash.profile && dash.profile.onboarding_done === false && (dash.stats?.workouts_count || 0) === 0) {
+  if (!dash.profile?.onboarding_done || !localStorage.getItem("ironpulse_ob_seen_v2")) {
     openOnboarding();
   }
 })();
