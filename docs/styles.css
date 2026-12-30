@@ -289,31 +289,34 @@ label.field-label { display: block; font-size: 12px; color: var(--text-muted); m
 .pill-amber { background: var(--amber-dim); color: #fbbf24; border-color: rgba(245, 158, 11, 0.28); }
 .pill-red { background: rgba(225, 29, 72, 0.16); color: #fb7185; border-color: rgba(225, 29, 72, 0.35); }
 
-/* 3D-Studio Framed Exercise Library Cards (NEVER cropped!) */
+/* 3D-Studio Perspective Exercise Library Cards (NEVER cropped!) */
 .ex-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
   gap: 18px;
+  perspective: 1100px;
 }
 
 .ex-card {
-  background: var(--bg-card);
+  background: linear-gradient(180deg, #17171e 0%, #111116 100%);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 18px;
   overflow: hidden;
   cursor: pointer;
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  transform-style: preserve-3d;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.25s ease;
   display: flex;
   flex-direction: column;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
 }
 .ex-card:hover {
-  transform: translateY(-3px);
-  border-color: rgba(225, 29, 72, 0.5);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  transform: translateY(-5px) rotateX(2.5deg) rotateY(-2deg);
+  border-color: rgba(225, 29, 72, 0.55);
+  box-shadow: 0 18px 38px rgba(0, 0, 0, 0.55), 0 0 22px rgba(225, 29, 72, 0.16);
 }
 
 .ex-thumb-wrap {
-  background: radial-gradient(circle at 50% 45%, #ffffff 0%, #f1f5f9 75%, #e2e8f0 100%);
+  background: radial-gradient(circle at 50% 42%, #ffffff 0%, #eef2f6 72%, #d8e0ea 100%);
   aspect-ratio: 4 / 3;
   width: 100%;
   padding: 14px;
@@ -324,25 +327,33 @@ label.field-label { display: block; font-size: 12px; color: var(--text-muted); m
   overflow: hidden;
   border-bottom: 1px solid var(--border);
 }
+.ex-thumb-wrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(9, 9, 11, 0.04) 0%, transparent 30%, rgba(9, 9, 11, 0.12) 100%);
+  pointer-events: none;
+}
 .ex-thumb-wrap img {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.14));
-  transition: transform 0.25s ease;
+  filter: drop-shadow(0 10px 14px rgba(15, 23, 42, 0.22));
+  transition: transform 0.28s ease;
 }
-.ex-card:hover .ex-thumb-wrap img { transform: scale(1.04); }
+.ex-card:hover .ex-thumb-wrap img { transform: scale(1.06) translateZ(14px); }
 .ex-2d-badge {
   position: absolute;
   top: 10px;
   right: 10px;
-  background: rgba(15, 15, 20, 0.85);
+  background: rgba(12, 12, 16, 0.88);
   color: #fda4af;
-  border: 1px solid rgba(225, 29, 72, 0.4);
+  border: 1px solid rgba(225, 29, 72, 0.45);
   font-size: 10px;
   font-weight: 800;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: 99px;
+  z-index: 2;
 }
 .ex-body { padding: 15px; flex: 1; display: flex; flex-direction: column; gap: 6px; }
 .ex-name { font-weight: 700; font-size: 14.5px; line-height: 1.35; }
