@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="IronPulse AI" />
-  <meta name="theme-color" content="#0a0d14" />
+  <meta name="theme-color" content="#050507" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <title>IronPulse AI — Дневник тренировок, ИИ-силовые и 2D-техника</title>
@@ -37,6 +37,10 @@
         <button class="nav-btn" data-view="ai">
           <span>🧠</span> ИИ-Силовые
           <span class="nav-badge">1ПМ</span>
+        </button>
+        <button class="nav-btn" data-view="scanner">
+          <span>📷</span> Сканер тела
+          <span class="nav-badge">% ЖИРА</span>
         </button>
         <button class="nav-btn" data-view="library">
           <span>🎬</span> 2D Техника
@@ -259,8 +263,17 @@
               </div>
             </div>
             <div class="mt-12">
-              <label class="field-label">Gemini API Key (опционально — локальный ИИ работает и без ключа)</label>
-              <input id="prof-gemini" type="password" placeholder="AIza... (оставьте пустым для локального ИИ-движка)" style="width:100%;" />
+              <label class="field-label">Травмы и ограничения (ИИ исключит опасные упражнения)</label>
+              <div class="injury-grid" id="prof-injuries">
+                <label class="injury-chip"><input type="checkbox" value="lower_back" /> Поясница / грыжа</label>
+                <label class="injury-chip"><input type="checkbox" value="shoulders" /> Плечи</label>
+                <label class="injury-chip"><input type="checkbox" value="knees" /> Колени</label>
+                <label class="injury-chip"><input type="checkbox" value="elbows" /> Локти / запястья</label>
+              </div>
+            </div>
+            <div class="mt-12">
+              <label class="field-label">Gemini API Key (опционально — для ИИ-анализа фото с камеры и глубокого чата)</label>
+              <input id="prof-gemini" type="password" placeholder="AIza... (оставьте пустым для встроенного ИИ-движка)" style="width:100%;" />
             </div>
             <div class="mt-12">
               <button class="btn btn-primary" onclick="saveProfile()">Сохранить профиль и пересчитать</button>
@@ -304,9 +317,10 @@
               <span class="pill pill-cyan" id="ai-chat-mode">Локальный ИИ</span>
             </div>
             <div class="row mb-12">
-              <button class="btn btn-sm" onclick="askAI('Оцени мои силовые и уровень')">Оцени мои силовые</button>
-              <button class="btn btn-sm" onclick="askAI('Какой вес брать на жим лёжа?')">Вес на жим лёжа</button>
-              <button class="btn btn-sm" onclick="askAI('План прогрессии на следующую тренировку')">Прогрессия весов</button>
+              <button class="btn btn-sm" onclick="askAI('Оцени мои силовые и уровень')">Оцени силовые</button>
+              <button class="btn btn-sm" onclick="askAI('Какие БАДы реально работают и как их пить?')">БАДы (дозировки)</button>
+              <button class="btn btn-sm" onclick="askAI('Какие упражнения мне нельзя при моих травмах?')">Травмы / замены</button>
+              <button class="btn btn-sm" onclick="askAI('Фарма и анализы: объективно плюсы, риски и контроль')">Фарма / анализы</button>
             </div>
             <div class="chat-messages" id="ai-chat-messages">
               <div class="chat-msg ai">Привет! Я проанализировал твой дневник тренировок. Спроси меня про твой 1ПМ, рабочие веса, плато или конкретное упражнение!</div>
@@ -341,7 +355,88 @@
         </div>
       </section>
 
-      <!-- VIEW 5: 2D TECHNIQUE LIBRARY -->
+      <!-- VIEW 5: CAMERA BODY FAT SCANNER -->
+      <section id="view-scanner" class="view hidden">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">📷 Сканер тела и честный % жира</h1>
+            <p class="page-subtitle">Камера + визуальный анализ Gemini Vision + точный научный расчёт US Navy и FFMI (без сказок и рандома)</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">
+              <span>📸 Камера / Фото тела</span>
+              <span class="pill pill-green">Vision AI</span>
+            </div>
+            <div class="camera-stage" id="camera-stage">
+              <video id="cam-video" class="hidden" autoplay playsinline muted></video>
+              <img id="cam-preview" class="hidden" alt="Снимок тела" />
+              <div id="cam-placeholder" style="text-align:center;padding:30px;color:var(--text-muted);font-size:13.5px;">
+                Нажмите <strong>«Включить камеру»</strong> или загрузите фото при хорошем свете (анфас, расслабленно).
+              </div>
+              <div class="scan-overlay"></div>
+            </div>
+            <canvas id="cam-canvas" class="hidden"></canvas>
+            <div class="row mt-12">
+              <button class="btn btn-primary" id="cam-start-btn" onclick="startBodyCamera()">📷 Включить камеру</button>
+              <button class="btn btn-cyan hidden" id="cam-snap-btn" onclick="captureBodyPhoto()">⚡ Сделать снимок</button>
+              <button class="btn hidden" id="cam-stop-btn" onclick="stopBodyCamera()">Стоп</button>
+              <label class="btn" style="cursor:pointer;">
+                📁 Загрузить фото
+                <input type="file" accept="image/*" capture="environment" class="hidden" onchange="handlePhotoUpload(event)" />
+              </label>
+            </div>
+            <div class="mt-12">
+              <button class="btn btn-primary" style="width:100%;" onclick="analyzeBodyPhotoAI()">🧠 Проанализировать фото (ИИ Vision)</button>
+            </div>
+            <div id="cam-ai-result" class="mt-12"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>📏 Точный расчёт % жира (US Navy + FFMI)</span>
+              <span class="pill pill-cyan">Точность ±2.5%</span>
+            </div>
+            <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px;">
+              Честно: ни одна камера сама по себе не видит внутренний жир с точностью DEXA. Метод ВМС США по замерам + фото даёт самый честный результат дома.
+            </p>
+            <div class="grid-2">
+              <div>
+                <label class="field-label">Пол</label>
+                <select id="bf-sex" style="width:100%;" onchange="calcBodyFatNow()">
+                  <option value="male">Мужской</option>
+                  <option value="female">Женский</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">Вес тела (кг)</label>
+                <input id="bf-weight" type="number" step="0.5" value="78" style="width:100%;" oninput="calcBodyFatNow()" />
+              </div>
+              <div>
+                <label class="field-label">Рост (см)</label>
+                <input id="bf-height" type="number" step="1" value="178" style="width:100%;" oninput="calcBodyFatNow()" />
+              </div>
+              <div>
+                <label class="field-label">Обхват шеи (см)</label>
+                <input id="bf-neck" type="number" step="0.5" value="39" style="width:100%;" oninput="calcBodyFatNow()" />
+              </div>
+              <div>
+                <label class="field-label">Обхват талии на уровне пупка (см)</label>
+                <input id="bf-waist" type="number" step="0.5" value="84" style="width:100%;" oninput="calcBodyFatNow()" />
+              </div>
+              <div id="bf-hip-wrap">
+                <label class="field-label">Обхват бёдер (см — для жен.)</label>
+                <input id="bf-hip" type="number" step="0.5" value="96" style="width:100%;" oninput="calcBodyFatNow()" />
+              </div>
+            </div>
+            <div id="bf-result" class="mt-18"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: 2D TECHNIQUE LIBRARY -->
       <section id="view-library" class="view hidden">
         <div class="page-header">
           <div>
@@ -495,6 +590,15 @@
           <option value="dumbbells">Гантели дома</option>
           <option value="bodyweight">Турник, брусья и свой вес</option>
         </select>
+      </div>
+      <div class="mt-12">
+        <label class="field-label">Ограничения / травмы (ИИ автоматически заменит опасные движения)</label>
+        <div class="injury-grid" id="aip-injuries">
+          <label class="injury-chip"><input type="checkbox" value="lower_back" /> Поясница / грыжа</label>
+          <label class="injury-chip"><input type="checkbox" value="shoulders" /> Плечи</label>
+          <label class="injury-chip"><input type="checkbox" value="knees" /> Колени</label>
+          <label class="injury-chip"><input type="checkbox" value="elbows" /> Локти / запястья</label>
+        </div>
       </div>
       <div class="row mt-18" style="justify-content:flex-end;">
         <button class="btn" onclick="closeModal('ai-program-modal')">Отмена</button>
