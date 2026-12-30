@@ -1416,11 +1416,22 @@ function updateAuthUI() {
   const sb = document.getElementById("sidebar-auth-btn");
   const db = document.getElementById("dash-auth-btn");
   if (user) {
-    if (sb) sb.textContent = `👤 @${user.username}`;
-    if (db) db.textContent = `👤 @${user.username}`;
+    if (sb) sb.textContent = `☁️ ${user.displayName}`;
+    if (db) db.textContent = `☁️ ${user.displayName}`;
   } else {
-    if (sb) sb.textContent = "👤 Войти / Регистрация";
-    if (db) db.textContent = "👤 Войти";
+    if (sb) sb.textContent = "☁️ Войти / Регистрация";
+    if (db) db.textContent = "☁️ Войти";
+  }
+}
+
+async function syncCloudNow() {
+  if (!window.IRONPULSE_AUTH?.syncNow) return;
+  try {
+    await window.IRONPULSE_AUTH.syncNow();
+    toast("☁️ Данные синхронизированы с облаком!");
+    switchView(state.view);
+  } catch (e) {
+    toast("Ошибка синхронизации: " + e.message);
   }
 }
 
@@ -1509,6 +1520,9 @@ function importAccountBackup(ev) {
 (async function init() {
   document.getElementById("w-date").value = new Date().toISOString().slice(0, 10);
   updateAuthUI();
+  if (window.IRONPULSE_AUTH?.getCurrentUser && window.IRONPULSE_AUTH.getCurrentUser()) {
+    window.IRONPULSE_AUTH.syncNow().then(() => { if (state.view === "dashboard") loadDashboard(); }).catch(() => {});
+  }
   restoreDraft();
   renderLoggerExercises();
   await initLibraryFilters();
