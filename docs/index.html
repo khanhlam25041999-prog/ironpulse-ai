@@ -49,7 +49,8 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div>Локальная база SQLite + 1 324 упражнения с 2D-анимациями</div>
+        <button class="btn btn-cyan" id="sidebar-auth-btn" style="width:100%;margin-bottom:8px;" onclick="openAuthModal()">👤 Войти / Аккаунт</button>
+        <div>1 324 упражнения · ИИ-силовые · Автосохранение</div>
       </div>
     </aside>
 
@@ -64,6 +65,7 @@
             <p class="page-subtitle">Отслеживайте прогресс нагрузок, точные силовые (1ПМ) и технику каждого движения</p>
           </div>
           <div class="row">
+            <button class="btn" id="dash-auth-btn" onclick="openAuthModal()">👤 Войти</button>
             <button class="btn btn-cyan" onclick="switchView('library')">🎬 Поиск 2D техники</button>
             <button class="btn btn-primary" onclick="switchView('journal')">+ Записать тренировку</button>
           </div>
@@ -616,6 +618,59 @@
       </div>
       <div id="pm-chart" class="mt-12"></div>
       <div id="pm-rec" class="insight-box success mt-12"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: ACCOUNT LOGIN / REGISTER / SYNC -->
+  <div class="modal-backdrop" id="auth-modal" onclick="if(event.target===this) closeModal('auth-modal')">
+    <div class="modal-box" style="max-width:460px;">
+      <div class="row" style="justify-content:space-between;">
+        <h2 style="font-size:18px;font-weight:900;">👤 Аккаунт IronPulse AI</h2>
+        <button class="btn btn-sm" onclick="closeModal('auth-modal')">✕</button>
+      </div>
+
+      <!-- Guest View: Login / Register -->
+      <div id="auth-guest-view" class="mt-12">
+        <div class="row mb-12">
+          <button class="btn btn-sm btn-primary" id="auth-tab-login" style="flex:1;" onclick="setAuthMode('login')">Вход</button>
+          <button class="btn btn-sm" id="auth-tab-reg" style="flex:1;" onclick="setAuthMode('register')">Регистрация</button>
+        </div>
+        <div id="auth-name-wrap" class="mb-12 hidden">
+          <label class="field-label">Ваше имя (как к вам обращаться)</label>
+          <input id="auth-displayname" type="text" placeholder="Например: Алекс" style="width:100%;" />
+        </div>
+        <div class="mb-12">
+          <label class="field-label">Логин (или email)</label>
+          <input id="auth-username" type="text" placeholder="Например: alex_fit" style="width:100%;" autocomplete="username" />
+        </div>
+        <div class="mb-12">
+          <label class="field-label">Пароль</label>
+          <input id="auth-password" type="password" placeholder="Минимум 4 символа" style="width:100%;" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAuth()" />
+        </div>
+        <div id="auth-error" style="color:var(--accent);font-size:12.5px;margin-bottom:10px;" class="hidden"></div>
+        <button class="btn btn-primary" id="auth-submit-btn" style="width:100%;" onclick="submitAuth()">Войти в аккаунт</button>
+        <div style="font-size:11.5px;color:var(--text-dim);margin-top:10px;line-height:1.4;">
+          Все ваши тренировки, программы, вес тела и ИИ-силовые автоматически привязываются к вашему аккаунту и сохраняются на устройстве.
+        </div>
+      </div>
+
+      <!-- Logged-in View -->
+      <div id="auth-user-view" class="mt-12 hidden">
+        <div class="insight-box success">
+          <div style="font-weight:800;font-size:15px;" id="auth-user-label">@user</div>
+          <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">
+            ✅ Вы вошли в аккаунт. Все тренировки, программы и силовые сохраняются автоматически.
+          </div>
+        </div>
+        <div class="row mt-12" style="flex-direction:column;align-items:stretch;gap:8px;">
+          <button class="btn btn-cyan" onclick="exportAccountBackup()">📤 Скачать бэкап аккаунта (для переноса на другой телефон)</button>
+          <label class="btn" style="cursor:pointer;text-align:center;">
+            📥 Восстановить данные из бэкапа (.json)
+            <input type="file" accept=".json,application/json" class="hidden" onchange="importAccountBackup(event)" />
+          </label>
+          <button class="btn btn-danger mt-12" onclick="logoutAccount()">🚪 Выйти из аккаунта</button>
+        </div>
+      </div>
     </div>
   </div>
 
