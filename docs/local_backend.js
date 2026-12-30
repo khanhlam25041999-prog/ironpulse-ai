@@ -904,7 +904,13 @@
           name: body.name || "Новая программа",
           description: body.description || "",
           days_per_week: body.days_per_week || 3,
-          days: (body.days || []).map((d, i) => ({ id: ++db.nextId, day_order: i + 1, name: d.name, focus: d.focus || "", exercises: [] })),
+          days: (body.days || []).map((d, i) => ({
+            id: ++db.nextId,
+            day_order: i + 1,
+            name: d.name,
+            focus: d.focus || "",
+            exercises: (d.exercises || []).map((e) => ({ id: ++db.nextId, ...e })),
+          })),
         };
         db.programs.unshift(p);
         saveDB(db);
