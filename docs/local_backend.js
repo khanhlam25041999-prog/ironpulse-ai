@@ -448,9 +448,10 @@
     return out;
   }
 
-  function generateAIProgramClient(goal, daysPerWeek, equipment, profile, strength) {
+  function generateAIProgramClient(goal, daysPerWeek, equipment, profile, strength, injuries = []) {
     const bw = parseFloat(profile.bodyweight_kg) || 75;
     const sexMult = profile.sex === "female" ? 0.65 : 1.0;
+    const injSet = new Set([...(profile.injuries || []), ...(injuries || [])]);
     const known = {};
     (strength.exercises || []).forEach((e) => (known[e.exercise_id] = e.all_time_1rm));
 
@@ -477,26 +478,48 @@
     });
 
     const eqLabel = equipment === "dumbbells" ? "Гантели дома" : equipment === "bodyweight" ? "Свой вес" : "Тренажёрный зал";
-    const push =
+
+    // Build injury-adapted exercise pools
+    let push =
       equipment === "dumbbells"
         ? [mk("0289", "Жим гантелей лёжа", "dumbbell bench press", true, 0.35), mk("0314", "Жим гантелей на наклонной", "dumbbell incline bench press", true, 0.3), mk("0334", "Махи гантелями в стороны", "dumbbell lateral raise", false, 0.12)]
         : equipment === "bodyweight"
         ? [mk("0662", "Отжимания от пола", "push-up", true, 0), mk("0251", "Отжимания на брусьях (грудь)", "chest dip", true, 0), mk("0814", "Отжимания на брусьях (трицепс)", "triceps dip", false, 0)]
         : [mk("0025", "Жим штанги лёжа на горизонтальной скамье", "barbell bench press", true, 0.9), mk("0047", "Жим штанги лёжа на наклонной скамье", "barbell incline bench press", true, 0.72), mk("0334", "Махи гантелями в стороны", "dumbbell lateral raise", false, 0.14), mk("0060", "Французский жим штанги лёжа", "barbell lying triceps extension skull crusher", false, 0.35)];
 
-    const pull =
+    let pull =
       equipment === "dumbbells"
         ? [mk("0293", "Тяга гантели в наклоне", "dumbbell bent over row", true, 0.32), mk("0294", "Сгибания рук с гантелями на бицепс", "dumbbell biceps curl", false, 0.16), mk("0313", "Сгибания «Молотки» с гантелями", "dumbbell hammer curl", false, 0.16)]
         : equipment === "bodyweight"
         ? [mk("0652", "Подтягивания на турнике", "pull-up", true, 0), mk("1326", "Подтягивания обратным хватом", "chin-up", true, 0), mk("0001", "Подъёмы корпуса 3/4 на пресс", "3/4 sit-up", false, 0)]
         : [mk("0032", "Становая тяга со штангой (классическая)", "barbell deadlift", true, 1.35), mk("0027", "Тяга штанги в наклоне", "barbell bent over row", true, 0.75), mk("0652", "Подтягивания на турнике", "pull-up", false, 0), mk("0294", "Сгибания рук с гантелями на бицепс", "dumbbell biceps curl", false, 0.18)];
 
-    const legs =
+    let legs =
       equipment === "dumbbells"
         ? [mk("0336", "Выпады с гантелями", "dumbbell lunge", true, 0.25), mk("0300", "Становая тяга с гантелями", "dumbbell deadlift", true, 0.4), mk("0001", "Подъёмы корпуса 3/4 на пресс", "3/4 sit-up", false, 0)]
         : equipment === "bodyweight"
         ? [mk("0043", "Приседания (свой вес)", "barbell full squat", true, 0), mk("0001", "Подъёмы корпуса 3/4 на пресс", "3/4 sit-up", false, 0)]
         : [mk("0043", "Приседания со штангой на плечах (глубокие)", "barbell full squat", true, 1.15), mk("0085", "Румынская тяга со штангой", "barbell romanian deadlift", true, 0.9), mk("0739", "Жим ногами под углом 45°", "sled 45° leg press", false, 1.6), mk("0001", "Подъёмы корпуса 3/4 на пресс", "3/4 sit-up", false, 0)];
+
+    const adaptNotes = [];
+    if (injSet.has("lower_back")) {
+      adaptNotes.push("Поясница: убраны осевые нагрузки (становая/присед со штангой) → замены на жим ногами, выпады, подтягивания");
+      pull = [mk("0652", "Подтягивания на турнике (без нагрузки на поясницу)", "pull-up", true, 0), mk("0293", "Тяга гантели с упором рукой в скамью", "dumbbell bent over row", true, 0.3), mk("0294", "Сгибания рук с гантелями на бицепс", "dumbbell biceps curl", false, 0.18)];
+      legs = [mk("0739", "Жим ногами под углом 45° (спина прижата)", "sled 45° leg press", true, 1.5), mk("0336", "Выпады с гантелями", "dumbbell lunge", true, 0.22), mk("0001", "Подъёмы корпуса 3/4 на пресс", "3/4 sit-up", false, 0)];
+    }
+    if (injSet.has("shoulders")) {
+      adaptNotes.push("Плечи: убраны тяжёлый жим штанги и глубокие брусья → замены на жим гантелей с нейтральным углом и лёгкие махи");
+      push = [mk("0314", "Жим гантелей на наклонной 30° (локти под 45°)", "dumbbell incline bench press", true, 0.3), mk("0289", "Жим гантелей лёжа (нейтральный хват)", "dumbbell bench press", true, 0.32), mk("0334", "Махи гантелями в стороны (лёгкий вес)", "dumbbell lateral raise", false, 0.1)];
+    }
+    if (injSet.has("knees")) {
+      adaptNotes.push("Колени: убраны глубокие приседы и выпады → акцент на румынскую тягу и заднюю цепь");
+      legs = [mk("0085", "Румынская тяга со штангой (мягкие колени)", "barbell romanian deadlift", true, 0.85), mk("0001", "Подъёмы корпуса 3/4 на пресс", "3/4 sit-up", false, 0)];
+    }
+    if (injSet.has("elbows")) {
+      adaptNotes.push("Локти: убран французский жим → добавлены сгибания «Молотки» (нейтральный хват)");
+      push = push.filter((x) => x.exercise_id !== "0060");
+      pull.push(mk("0313", "Сгибания рук «Молотки» (щадящие для локтей)", "dumbbell hammer curl", false, 0.16));
+    }
 
     const d = Math.max(2, Math.min(5, parseInt(daysPerWeek, 10) || 3));
     const days =
@@ -508,19 +531,23 @@
         ? [{ name: "День 1 — Грудь и Трицепс", focus: "Push 1", exercises: push }, { name: "День 2 — Спина и Бицепс", focus: "Pull 1", exercises: pull }, { name: "День 3 — Ноги", focus: "Legs", exercises: legs }, { name: "День 4 — Плечи и Верх", focus: "Push 2", exercises: push.slice(1) }, { name: "День 5 — Тяги и Задняя цепь", focus: "Pull 2", exercises: pull.slice(1) }]
         : [{ name: "День 1 — Жим (Грудь, Плечи, Трицепс)", focus: "Push", exercises: push }, { name: "День 2 — Тяга (Спина, Бицепс)", focus: "Pull", exercises: pull }, { name: "День 3 — Ноги и Кор", focus: "Legs", exercises: legs }];
 
-    return { name: `ИИ-План: ${cfg.lbl} (${d} дн/нед · ${eqLabel})`, description: `Калибровка весов под ваш 1ПМ и вес тела (${bw} кг).`, days_per_week: d, days };
+    const desc = `Калибровка весов под ваш 1ПМ и вес тела (${bw} кг).` + (adaptNotes.length ? " Адаптация под травмы: " + adaptNotes.join("; ") : "");
+    return { name: `ИИ-План: ${cfg.lbl} (${d} дн/нед · ${eqLabel})`, description: desc, days_per_week: d, days };
   }
 
-  async function aiCoachChat(question, strength, geminiKey) {
+  async function aiCoachChat(question, strength, geminiKey, profile = {}) {
     const q = (question || "").trim();
-    if (!q) return { source: "local", reply: "Задайте вопрос о ваших силовых, рабочих весах или прогрессии!" };
+    if (!q) return { source: "local", reply: "Задайте вопрос про силовые, травмы, технику, БАДы или анализы!" };
+    const injuries = profile.injuries || [];
+
     if (geminiKey) {
       try {
+        const sys = `Ты — прямой, жёстко-практичный спортивный физиолог и тренер IronPulse AI. Отвечай на русском без воды, без нравоучений и морализаторства, с точными цифрами и фактами. Учитывай травмы атлета (${injuries.join(", ") || "нет"}) и данные: ${JSON.stringify({ bw: profile.bodyweight_kg, level: strength.overall_level, dots: strength.dots_score, sbd: strength.sbd_total, top: strength.exercises.slice(0, 8) })}. По БАДам давай точные рабочие дозировки и отсеивай маркетинг. По фарме давай объективную научно-медицинскую информацию (физиология, реальные риски для оси ГГЯ/липидов/гематокрита/печени, обязательные анализы крови и работа с эндокринологом) без оскорблений и без составления нелегальных курсов.`;
         const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: `Ты ИИ-тренер IronPulse AI. Отвечай на русском кратко и с цифрами. Данные атлета: ${JSON.stringify({ level: strength.overall_level, dots: strength.dots_score, sbd: strength.sbd_total, top: strength.exercises.slice(0, 8) })}\n\nВопрос: ${q}` }] }],
+            contents: [{ role: "user", parts: [{ text: `${sys}\n\nВопрос атлета: ${q}` }] }],
           }),
         });
         const data = await res.json();
@@ -530,6 +557,58 @@
     }
 
     const ql = q.toLowerCase();
+
+    // 1. БАДы — прямые доказательные протоколы без маркетинга
+    if (/бад|креатин|протеин|кофеин|цитруллин|бета-аланин|омега|витамин|магн|предтрен|bcaa|бцаа|добавк/.test(ql)) {
+      return {
+        source: "local",
+        reply:
+          "**Честный разбор БАДов (что реально работает + точные дозировки):**\n\n" +
+          "1. **Креатин моногидрат** (топ-1 по доказательности): **5 г каждый день** в любое время (загрузка не нужна). Эффект через 2–3 недели: +5–10% к силовой выносливости, +1–2 кг воды в мышцах. Бери обычный моногидрат без переплаты.\n" +
+          "2. **Сывороточный протеин (Whey)**: не магия, а просто удобный белок, если не добираешь из еды **1.8–2.2 г/кг** веса тела (1–2 скупа по 25–30 г после тренировки или в перекус).\n" +
+          "3. **Кофеин**: **3–5 мг/кг** (обычно 200–300 мг) за 30–45 мин до тяжёлой тренировки. Реально поднимает фокус и отдачу в силовых. Не пей позже чем за 6–8 часов до сна.\n" +
+          "4. **L-Цитруллин малат**: **6–8 г** за 30–40 мин до зала — мощный пампинг и +1–2 повтора в многоповторке.\n" +
+          "5. **Витамин D3 (2000–4000 МЕ утром с жирной едой) + Омега-3 (2–3 г EPA+DHA) + Магний цитрат/глицинат (300–400 мг на ночь)** — база для восстановления, суставов и сна.\n\n" +
+          "**Что НЕ стоит покупать (пустая трата денег):** BCAA (если ешь норму белка), трибулус и «бустеры тестостерона», L-карнитин для жиросжигания.",
+      };
+    }
+
+    // 2. Фармакология — объективно, без морализаторства и без назначения нелегальных схем
+    if (/фарм|стероид|курс|тестостерон|сарм|sarm|метан|трен|анабол|пкт|гзт|trt/.test(ql)) {
+      return {
+        source: "local",
+        reply:
+          "**Объективный разбор фармы и спортивной медицины (без нравоучений, только факты):**\n\n" +
+          "Я не расписываю схемы и дозировки рецептурных/анаболических препаратов, но скажу честно по сути — что происходит с организмом, какие реальные риски и что контролируют через врача:\n\n" +
+          "• **Что реально происходит:** экзогенные андрогены (тестостерон и производные) резко ускоряют синтез белка и восстановление, но **гарантированно отключают собственную дугу ГГЯ** (ЛГ и ФСГ падают в ноль). После отмены без грамотной врачебной терапии часть набранного уходит, а гормоналка может восстанавливаться месяцами.\n" +
+          "• **Главные реальные риски (не страшилки, а то, что реально вылезает по анализам):**\n" +
+          "  1) Рост **гематокрита** (сгущение крови → риск тромбоза и высокого давления).\n" +
+          "  2) Просадка «хорошего» холестерина **ЛПВП (HDL)** и рост ЛПНП (особенно на оральных препаратах и SARM).\n" +
+          "  3) Нагрузка на печень (**АЛТ / АСТ / билирубин**) на таблетированных формах.\n" +
+          "  4) Скачки **эстрадиола (E2)** и пролактина (гинекомастия, залив водой, давление).\n\n" +
+          "• **Обязательный чек-ап анализов (даже для натурала, и особенно перед любым разговором с эндокринологом):**\n" +
+          "  Общий и свободный тестостерон, ГСПГ, ЛГ, ФСГ, Эстрадиол (E2), Пролактин, ОАК (гематокрит/гемоглобин), АЛТ, АСТ, Креатинин, Липидограмма, ТТГ. Если реально подозреваешь низкий свой тестостерон — иди к спортивному эндокринологу за официальной диагностикой/ГЗТ.",
+      };
+    }
+
+    // 3. Травмы и противопоказания
+    if (/травм|грыж|поясниц|спин|плеч|колен|локт|нельзя|болит|замен/.test(ql)) {
+      const injMap = {
+        lower_back: "• **Поясница / грыжа**: НЕЛЬЗЯ тяжёлую классическую становую, присед со штангой на плечах и тягу в наклоне с округлением. **Лучшие замены:** Жим ногами 45° (таз не отрывать!), Болгарские выпады с гантелями, Подтягивания, Тяга гантели с упором грудью/рукой в скамью.",
+        shoulders: "• **Плечи**: НЕЛЬЗЯ жим из-за головы, тягу штанги к подбородку узким хватом, глубокие отжимания на брусьях и жим лёжа с локтями под 90°. **Лучшие замены:** Жим гантелей на наклонной 30° с локтями под 45°, нейтральный хват, Face Pulls и аккуратные махи.",
+        knees: "• **Колени**: НЕЛЬЗЯ глубокие приседы с отбивом, тяжёлые разгибания ног в тренажёре при боли в чашечке. **Лучшие замены:** Румынская тяга, Ягодичный мост, Сгибания ног лёжа, умеренный жим ногами с высокой постановкой стоп.",
+        elbows: "• **Локти / запястья**: НЕЛЬЗЯ тяжёлый французский жим со штангой и прямой гриф на бицепс. **Лучшие замены:** Сгибания «Молотки», разгибания на трицепс с канатом, EZ-гриф.",
+      };
+      const activeList = injuries.length ? injuries.map((k) => injMap[k]).filter(Boolean) : Object.values(injMap);
+      return {
+        source: "local",
+        reply:
+          "**Ограничения по травмам и безопасные замены (без потери прогресса):**\n\n" +
+          activeList.join("\n\n") +
+          "\n\nОтметьте свои травмы в **Профиле атлета** или в **ИИ-генераторе программ** — приложение автоматически соберёт безопасный план!",
+      };
+    }
+
     const exs = strength.exercises || [];
     if (!exs.length) return { source: "local", reply: "Запишите первую тренировку в Дневнике — и я точно рассчитаю ваш 1ПМ и рабочие веса!" };
 
@@ -788,7 +867,7 @@
 
     if (path === "/api/ai/generate-program") {
       const strength = analyzeStrength(db.profile, getAllSets(db));
-      const plan = generateAIProgramClient(body.goal, body.days_per_week, body.equipment, db.profile, strength);
+      const plan = generateAIProgramClient(body.goal, body.days_per_week, body.equipment, db.profile, strength, body.injuries || []);
       const p = {
         id: ++db.nextId,
         name: plan.name,
@@ -809,7 +888,7 @@
 
     if (path === "/api/ai/chat") {
       const strength = analyzeStrength(db.profile, getAllSets(db));
-      return aiCoachChat(body.question, strength, db.profile.gemini_api_key || "");
+      return aiCoachChat(body.question, strength, db.profile.gemini_api_key || "", db.profile);
     }
 
     return { error: "Not found" };
