@@ -6,7 +6,7 @@
   const SUPABASE_URL = "https://serusznduqgscwtujqai.supabase.co";
   const SUPABASE_KEY = "sb_publishable_FUpV18p_CWwhbUMq4vEXng_MHroJtD6";
   const SB_SESSION_KEY = "ironpulse_sb_session_v1";
-  const LEGACY_DB_KEY = "ironpulse_static_db_v1";
+  const LEGACY_DB_KEY = "ironpulse_static_db_v2";
 
   function getSession() {
     try { return JSON.parse(localStorage.getItem(SB_SESSION_KEY) || "null"); } catch (_) { return null; }
@@ -534,97 +534,24 @@
     return d.toISOString().slice(0, 10);
   }
 
-  function seedDB(targetKey = null, athleteName = "Атлет") {
+  function seedDB(targetKey = null, athleteName = "") {
     const db = {
       nextId: 100,
-      profile: { name: athleteName, sex: "male", bodyweight_kg: 78, height_cm: 178, goal: "Сила и гипертрофия", experience: "Средний", injuries: [], gemini_api_key: "" },
-      bodyweight_logs: [
-        { id: 1, date: isoDaysAgo(14), weight_kg: 77.2 },
-        { id: 2, date: isoDaysAgo(7), weight_kg: 77.6 },
-        { id: 3, date: isoDaysAgo(0), weight_kg: 78.0 },
-      ],
-      programs: [
-        {
-          id: 1,
-          name: "Базовая силовая программа (Push / Pull / Legs)",
-          description: "Классический 3-дневный сплит для роста силовых и массы. Редактируйте или создайте свою программу в 1 клик.",
-          days_per_week: 3,
-          days: [
-            {
-              id: 11,
-              day_order: 1,
-              name: "День 1 — Жим (Грудь, Плечи, Трицепс)",
-              focus: "Push",
-              exercises: [
-                { id: 101, exercise_id: "0025", exercise_name_ru: "Жим штанги лёжа на горизонтальной скамье", exercise_name_en: "barbell bench press", target_sets: 4, target_reps: "6-8", target_weight: 80, rest_sec: 150 },
-                { id: 102, exercise_id: "0334", exercise_name_ru: "Махи гантелями в стороны (средние дельты)", exercise_name_en: "dumbbell lateral raise", target_sets: 3, target_reps: "12-15", target_weight: 12, rest_sec: 90 },
-                { id: 103, exercise_id: "0047", exercise_name_ru: "Жим штанги лёжа на наклонной скамье", exercise_name_en: "barbell incline bench press", target_sets: 3, target_reps: "8-10", target_weight: 65, rest_sec: 120 },
-              ],
-            },
-            {
-              id: 12,
-              day_order: 2,
-              name: "День 2 — Тяга (Спина, Бицепс)",
-              focus: "Pull",
-              exercises: [
-                { id: 104, exercise_id: "0032", exercise_name_ru: "Становая тяга со штангой (классическая)", exercise_name_en: "barbell deadlift", target_sets: 3, target_reps: "5", target_weight: 120, rest_sec: 180 },
-                { id: 105, exercise_id: "0027", exercise_name_ru: "Тяга штанги в наклоне", exercise_name_en: "barbell bent over row", target_sets: 4, target_reps: "8-10", target_weight: 70, rest_sec: 120 },
-                { id: 106, exercise_id: "0652", exercise_name_ru: "Подтягивания на турнике (прямой хват)", exercise_name_en: "pull-up", target_sets: 3, target_reps: "8-10", target_weight: 0, rest_sec: 120 },
-                { id: 107, exercise_id: "0294", exercise_name_ru: "Сгибания рук с гантелями на бицепс", exercise_name_en: "dumbbell biceps curl", target_sets: 3, target_reps: "10-12", target_weight: 16, rest_sec: 90 },
-              ],
-            },
-            {
-              id: 13,
-              day_order: 3,
-              name: "День 3 — Ноги и Кор",
-              focus: "Legs",
-              exercises: [
-                { id: 108, exercise_id: "0043", exercise_name_ru: "Приседания со штангой на плечах (глубокие)", exercise_name_en: "barbell full squat", target_sets: 4, target_reps: "6-8", target_weight: 100, rest_sec: 180 },
-                { id: 109, exercise_id: "0085", exercise_name_ru: "Румынская тяга со штангой", exercise_name_en: "barbell romanian deadlift", target_sets: 3, target_reps: "8-10", target_weight: 85, rest_sec: 120 },
-                { id: 110, exercise_id: "0001", exercise_name_ru: "Подъёмы корпуса 3/4 на пресс", exercise_name_en: "3/4 sit-up", target_sets: 3, target_reps: "15-20", target_weight: 0, rest_sec: 60 },
-              ],
-            },
-          ],
-        },
-      ],
-      workouts: [
-        {
-          id: 21,
-          date: isoDaysAgo(6),
-          title: "День 1 — Жим (Грудь, Плечи, Трицепс)",
-          duration_min: 62,
-          notes: "Хороший тонус, уверенный жим",
-          mood_rpe: 8.0,
-          sets: [
-            { id: 201, exercise_id: "0025", exercise_name_ru: "Жим штанги лёжа на горизонтальной скамье", exercise_name_en: "barbell bench press", set_number: 1, weight_kg: 80, reps: 7, rpe: 8.5, is_warmup: 0, est_1rm: 104.7 },
-            { id: 202, exercise_id: "0334", exercise_name_ru: "Махи гантелями в стороны (средние дельты)", exercise_name_en: "dumbbell lateral raise", set_number: 1, weight_kg: 12, reps: 14, rpe: 8.0, is_warmup: 0, est_1rm: 18.6 },
-          ],
-        },
-        {
-          id: 22,
-          date: isoDaysAgo(3),
-          title: "День 2 — Тяга (Спина, Бицепс)",
-          duration_min: 68,
-          notes: "Спина отлично включилась",
-          mood_rpe: 8.5,
-          sets: [
-            { id: 203, exercise_id: "0032", exercise_name_ru: "Становая тяга со штангой (классическая)", exercise_name_en: "barbell deadlift", set_number: 1, weight_kg: 125, reps: 5, rpe: 8.5, is_warmup: 0, est_1rm: 150.5 },
-            { id: 204, exercise_id: "0027", exercise_name_ru: "Тяга штанги в наклоне", exercise_name_en: "barbell bent over row", set_number: 1, weight_kg: 72.5, reps: 8, rpe: 8.5, is_warmup: 0, est_1rm: 95.1 },
-          ],
-        },
-        {
-          id: 23,
-          date: isoDaysAgo(1),
-          title: "День 3 — Ноги и Кор",
-          duration_min: 65,
-          notes: "Глубокий присед с паузой",
-          mood_rpe: 8.0,
-          sets: [
-            { id: 205, exercise_id: "0043", exercise_name_ru: "Приседания со штангой на плечах (глубокие)", exercise_name_en: "barbell full squat", set_number: 1, weight_kg: 105, reps: 6, rpe: 8.5, is_warmup: 0, est_1rm: 133.0 },
-            { id: 206, exercise_id: "0025", exercise_name_ru: "Жим штанги лёжа на горизонтальной скамье", exercise_name_en: "barbell bench press", set_number: 1, weight_kg: 82.5, reps: 7, rpe: 8.0, is_warmup: 0, est_1rm: 106.7 },
-          ],
-        },
-      ],
+      profile: {
+        name: athleteName || "",
+        sex: "male",
+        bodyweight_kg: 0,
+        height_cm: 0,
+        goal: "Набор мышечной массы",
+        daily_activity: "moderate",
+        experience: "Средний",
+        injuries: [],
+        onboarding_done: false,
+        gemini_api_key: "",
+      },
+      bodyweight_logs: [],
+      programs: [],
+      workouts: [],
     };
     localStorage.setItem(targetKey || getDBKeyForUser(getActiveUserId()), JSON.stringify(db));
     return db;
