@@ -140,16 +140,17 @@ async function loadDashboard() {
   document.getElementById("dash-name").textContent = data.profile.name || "Атлет";
 
   const st = data.stats;
+  const bwText = data.profile.bodyweight_kg > 0 ? `Ваш вес: ${data.profile.bodyweight_kg} кг` : "Укажите вес в профиле";
   document.getElementById("dash-kpis").innerHTML = `
     <div class="kpi-card">
-      <div class="kpi-label">Уровень силы (ИИ)</div>
+      <div class="kpi-label">Уровень силы</div>
       <div class="kpi-value text-accent">${esc(st.overall_level)}</div>
-      <div class="kpi-sub">Вес тела: ${data.profile.bodyweight_kg} кг</div>
+      <div class="kpi-sub">${bwText}</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Индекс DOTS / Троеборье</div>
+      <div class="kpi-label">Индекс силы</div>
       <div class="kpi-value text-cyan">${st.dots_score || "—"}</div>
-      <div class="kpi-sub">Сумма 1ПМ: ${st.sbd_total ? st.sbd_total + " кг" : "запишите базу"}</div>
+      <div class="kpi-sub">Сумма максимумов: ${st.sbd_total ? st.sbd_total + " кг" : "запишите базу"}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Общий тоннаж</div>
@@ -157,9 +158,9 @@ async function loadDashboard() {
       <div class="kpi-sub">${st.total_sets} рабочих подходов · ${st.total_reps} повт.</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Тренировок в дневнике</div>
-      <div class="kpi-value text-amber">${st.workouts_count}</div>
-      <div class="kpi-sub">Локальная база SQLite</div>
+      <div class="kpi-label">Тренировок записано</div>
+      <div class="kpi-value">${st.workouts_count}</div>
+      <div class="kpi-sub">Личный дневник</div>
     </div>
   `;
 
@@ -189,10 +190,12 @@ async function loadDashboard() {
       <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;">
         <defs>
           <linearGradient id="barGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#ff1e3c" />
-            <stop offset="100%" stop-color="#880018" />
+            <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.92" />
+            <stop offset="100%" stop-color="#881337" stop-opacity="0.65" />
           </linearGradient>
         </defs>
+        <line x1="16" y1="${h - padB}" x2="${w - 16}" y2="${h - padB}" stroke="#27272a" stroke-width="1" />
+        <line x1="16" y1="${Math.round((h - padB) / 2)}" x2="${w - 16}" y2="${Math.round((h - padB) / 2)}" stroke="#27272a" stroke-dasharray="4 4" stroke-width="1" />
         ${bars}
       </svg>
     `;
@@ -216,24 +219,24 @@ async function loadDashboard() {
 
   // Bodyweight quick chart
   const bws = data.bodyweight_logs || [];
-  document.getElementById("dash-bw-latest").textContent = `${data.profile.bodyweight_kg} кг`;
-  document.getElementById("quick-bw-input").placeholder = `Вес сегодня (текущий ${data.profile.bodyweight_kg} кг)`;
-  renderLineChart("dash-bw-chart", bws.map((b) => ({ label: b.date.slice(5), value: b.weight_kg })), "кг", "#ff1e3c");
+  document.getElementById("dash-bw-latest").textContent = data.profile.bodyweight_kg > 0 ? `${data.profile.bodyweight_kg} кг` : "Не указан";
+  document.getElementById("quick-bw-input").placeholder = data.profile.bodyweight_kg > 0 ? `Вес сегодня (текущий ${data.profile.bodyweight_kg} кг)` : "Введите ваш вес (кг)";
+  renderLineChart("dash-bw-chart", bws.map((b) => ({ label: b.date.slice(5), value: b.weight_kg })), "кг", "#f43f5e");
 
   // Top Lifts
   const liftsEl = document.getElementById("dash-top-lifts");
   if (!data.top_lifts.length) {
-    liftsEl.innerHTML = `<div style="color:var(--text-dim);">Нет данных по силовым</div>`;
+    liftsEl.innerHTML = `<div style="color:var(--text-dim);">Запишите первую тренировку — здесь появятся ваши рекорды</div>`;
   } else {
     liftsEl.innerHTML = data.top_lifts.map((l) => `
       <div class="row" style="justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);">
         <div>
           <div style="font-weight:700;font-size:13.5px;">${esc(l.name_ru)}</div>
-          <div style="font-size:12px;color:var(--text-dim);">Последний: ${l.last_weight} кг × ${l.last_reps} (RPE ${l.last_rpe})</div>
+          <div style="font-size:12px;color:var(--text-dim);">Последний раз: ${l.last_weight} кг × ${l.last_reps} (тяжесть ${l.last_rpe}/10)</div>
         </div>
         <div style="text-align:right;">
           <div style="font-weight:800;font-size:16px;color:var(--accent);">${l.all_time_1rm} кг</div>
-          <div style="font-size:11px;color:var(--cyan);">1ПМ (${l.ratio_bw}×BW)</div>
+          <div style="font-size:11px;color:var(--text-muted);">Макс. на 1 раз</div>
         </div>
       </div>
     `).join("");
@@ -282,13 +285,13 @@ function renderCalendar(workoutDates) {
   document.getElementById("dash-calendar").innerHTML = `<div class="cal-grid">${heads}${cells}</div>`;
 }
 
-function renderLineChart(elId, points, unit = "кг", color = "#22c55e") {
+function renderLineChart(elId, points, unit = "кг", color = "#f43f5e") {
   const el = document.getElementById(elId);
   if (!points || !points.length) {
-    el.innerHTML = `<div style="color:var(--text-dim);text-align:center;padding:24px 0;">Недостаточно данных для графика</div>`;
+    el.innerHTML = `<div style="color:var(--text-dim);text-align:center;padding:24px 0;">Пока нет записей для графика</div>`;
     return;
   }
-  const w = 500, h = 150, padX = 34, padT = 22, padB = 26;
+  const w = 500, h = 155, padX = 34, padT = 24, padB = 26;
   const vals = points.map((p) => p.value);
   const minV = Math.min(...vals) * 0.96;
   const maxV = Math.max(...vals) * 1.04 + 0.1;
@@ -301,15 +304,27 @@ function renderLineChart(elId, points, unit = "кг", color = "#22c55e") {
   });
 
   const poly = coords.map((c) => `${c.x},${c.y}`).join(" ");
+  const area = coords.length > 1
+    ? `${coords[0].x},${h - padB} ${poly} ${coords[coords.length - 1].x},${h - padB}`
+    : "";
+  const gradId = `lg_${elId}`;
   const dots = coords.map((c) => `
-    <circle cx="${c.x}" cy="${c.y}" r="4.5" fill="${color}" stroke="#0a0d14" stroke-width="2" />
-    <text x="${c.x}" y="${c.y - 9}" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="700">${c.value}</text>
-    <text x="${c.x}" y="${h - 6}" text-anchor="middle" fill="#64748b" font-size="10">${esc(c.label)}</text>
+    <circle cx="${c.x}" cy="${c.y}" r="4" fill="${color}" stroke="#15151a" stroke-width="2" />
+    <text x="${c.x}" y="${c.y - 9}" text-anchor="middle" fill="#e4e4e7" font-size="10.5" font-weight="700">${c.value}</text>
+    <text x="${c.x}" y="${h - 6}" text-anchor="middle" fill="#71717a" font-size="10">${esc(c.label)}</text>
   `).join("");
 
   el.innerHTML = `
     <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;">
-      ${coords.length > 1 ? `<polyline fill="none" stroke="${color}" stroke-width="2.5" points="${poly}" />` : ""}
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${color}" stop-opacity="0.28" />
+          <stop offset="100%" stop-color="${color}" stop-opacity="0.0" />
+        </linearGradient>
+      </defs>
+      <line x1="18" y1="${h - padB}" x2="${w - 18}" y2="${h - padB}" stroke="#27272a" stroke-width="1" />
+      ${area ? `<polygon points="${area}" fill="url(#${gradId})" />` : ""}
+      ${coords.length > 1 ? `<polyline fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="${poly}" />` : ""}
       ${dots}
     </svg>
   `;
@@ -557,8 +572,8 @@ function renderLoggerExercises() {
             <th>#</th>
             <th>Вес (кг)</th>
             <th>Повт.</th>
-            <th>RPE</th>
-            <th>1ПМ</th>
+            <th title="7 = легко, 8 = запас 2 раза, 9 = тяжело, 10 = до отказа">Тяжесть (1–10)</th>
+            <th>Макс. (1 раз)</th>
             <th>Готово</th>
             <th></th>
           </tr>
@@ -869,13 +884,14 @@ async function loadProfile() {
   state.profile = p;
   if (document.getElementById("prof-name")) document.getElementById("prof-name").value = p.name || "";
   if (document.getElementById("prof-sex")) document.getElementById("prof-sex").value = p.sex || "male";
-  if (document.getElementById("prof-bw")) document.getElementById("prof-bw").value = p.bodyweight_kg || 78;
+  if (document.getElementById("prof-bw")) document.getElementById("prof-bw").value = p.bodyweight_kg || "";
   if (document.getElementById("prof-goal")) document.getElementById("prof-goal").value = p.goal || "";
   if (document.getElementById("prof-gemini")) document.getElementById("prof-gemini").value = p.gemini_api_key || "";
   const inj = Array.isArray(p.injuries) ? p.injuries : [];
   document.querySelectorAll("#prof-injuries input").forEach((cb) => { cb.checked = inj.includes(cb.value); });
   document.querySelectorAll("#aip-injuries input").forEach((cb) => { cb.checked = inj.includes(cb.value); });
-  if (document.getElementById("bf-weight")) document.getElementById("bf-weight").value = p.bodyweight_kg || 78;
+  if (document.getElementById("bf-weight") && p.bodyweight_kg > 0) document.getElementById("bf-weight").value = p.bodyweight_kg;
+  if (document.getElementById("bf-height") && p.height_cm > 0) document.getElementById("bf-height").value = p.height_cm;
   if (document.getElementById("bf-sex")) document.getElementById("bf-sex").value = p.sex || "male";
   if (document.getElementById("ai-chat-mode")) {
     document.getElementById("ai-chat-mode").textContent = p.gemini_api_key ? "Gemini AI + Локальный" : "Встроенный ИИ";
@@ -918,18 +934,18 @@ async function runQuick1RM() {
   box.innerHTML = `
     <div class="row" style="justify-content:space-between;background:var(--bg-elev);padding:12px 14px;border-radius:10px;border:1px solid var(--border);">
       <div>
-        <div style="font-size:12px;color:var(--text-muted);">Точный расчётный 1ПМ (ансамбль)</div>
+        <div style="font-size:12px;color:var(--text-muted);">Ваш расчётный максимум на 1 раз</div>
         <div style="font-size:28px;font-weight:900;color:var(--accent);">${res.est_1rm} кг</div>
       </div>
       <div style="text-align:right;">
         <span class="pill pill-cyan">Точность: ${res.confidence}%</span>
-        <div style="font-size:11px;color:var(--text-dim);margin-top:4px;">Эфф. повт. с RPE: ${res.effective_reps}</div>
+        <div style="font-size:11px;color:var(--text-dim);margin-top:4px;">С учётом запаса сил</div>
       </div>
     </div>
     <div class="row mt-12" style="gap:6px;">
       ${[1, 3, 5, 8, 10, 12, 15].map((r) => `
-        <div style="flex:1;min-width:62px;background:#0d121d;border:1px solid var(--border);border-radius:8px;padding:7px 4px;text-align:center;">
-          <div style="font-size:10px;color:var(--text-dim);">${r} ПМ</div>
+        <div style="flex:1;min-width:62px;background:#0d0d11;border:1px solid var(--border);border-radius:8px;padding:7px 4px;text-align:center;">
+          <div style="font-size:10px;color:var(--text-dim);">На ${r} раз</div>
           <div style="font-weight:800;font-size:13px;">${rm[String(r)]}</div>
         </div>
       `).join("")}
@@ -940,7 +956,7 @@ async function runQuick1RM() {
 async function loadAIStrength() {
   const rep = await api("/api/ai/strength");
   state.aiStrengthCache = rep;
-  document.getElementById("ai-dots-pill").textContent = `DOTS: ${rep.dots_score} · Сумма: ${rep.sbd_total} кг`;
+  document.getElementById("ai-dots-pill").textContent = `Индекс силы: ${rep.dots_score} · Сумма: ${rep.sbd_total} кг`;
 
   const stdEl = document.getElementById("ai-standards-list");
   if (!rep.standard_lifts.length) {
@@ -1374,7 +1390,7 @@ function calcBodyFatNow() {
         <div class="kpi-sub">Жир: ${fatKg} кг</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Индекс FFMI</div>
+        <div class="kpi-label">Индекс мышц</div>
         <div class="kpi-value text-cyan">${ffmi}</div>
         <div class="kpi-sub">${ffmi >= 22 ? "Высокая мышечность" : ffmi >= 19.5 ? "Выше среднего" : "Есть большой запас роста"}</div>
       </div>
@@ -1543,15 +1559,103 @@ function importAccountBackup(ev) {
   reader.readAsText(file);
 }
 
+// ---------------- ANIMATED 5-SLIDE ONBOARDING WIZARD ----------------
+const obState = { goal: "hypertrophy", activity: "moderate", days: 3 };
+
+function openOnboarding() {
+  nextObSlide(1);
+  if (state.profile?.name) document.getElementById("ob-name").value = state.profile.name;
+  if (state.profile?.bodyweight_kg > 0) document.getElementById("ob-weight").value = state.profile.bodyweight_kg;
+  if (state.profile?.height_cm > 0) document.getElementById("ob-height").value = state.profile.height_cm;
+  document.getElementById("onboarding-overlay").classList.add("open");
+}
+
+function nextObSlide(step) {
+  document.querySelectorAll(".ob-slide").forEach((s) => {
+    s.classList.toggle("active", parseInt(s.dataset.step, 10) === step);
+  });
+  document.querySelectorAll("#ob-dots .ob-dot").forEach((d, idx) => {
+    d.classList.toggle("active", idx < step);
+  });
+}
+
+function pickObChoice(group, btn) {
+  const container = btn.parentElement;
+  container.querySelectorAll(".ob-choice").forEach((b) => b.classList.remove("selected"));
+  btn.classList.add("selected");
+  obState[group] = group === "days" ? parseInt(btn.dataset.val, 10) : btn.dataset.val;
+}
+
+async function finishOnboarding() {
+  const name = document.getElementById("ob-name").value.trim() || "Атлет";
+  const sex = document.getElementById("ob-sex").value;
+  const bw = parseFloat(document.getElementById("ob-weight").value) || 0;
+  const h = parseFloat(document.getElementById("ob-height").value) || 0;
+  const equip = document.getElementById("ob-equip").value;
+  const injuries = [...document.querySelectorAll("#ob-injuries input:checked")].map((i) => i.value);
+  const goalLabels = { hypertrophy: "Набор мышечной массы", fatloss: "Похудение и рельеф", strength: "Максимальная сила", tone: "Тонус и форма" };
+
+  await api("/api/profile", {
+    method: "POST",
+    body: JSON.stringify({
+      name,
+      sex,
+      bodyweight_kg: bw,
+      height_cm: h,
+      goal: goalLabels[obState.goal] || "Набор мышечной массы",
+      daily_activity: obState.activity,
+      injuries,
+      onboarding_done: true,
+    }),
+  });
+  if (bw > 25) {
+    await api("/api/bodyweight", { method: "POST", body: JSON.stringify({ weight_kg: bw }) });
+  }
+  const genGoal = obState.goal === "tone" ? "hypertrophy" : obState.goal;
+  const prog = await api("/api/ai/generate-program", {
+    method: "POST",
+    body: JSON.stringify({ goal: genGoal, days_per_week: obState.days, equipment: equip, injuries }),
+  });
+
+  // Compute daily calories & protein estimate
+  const actMult = obState.activity === "sedentary" ? 1.3 : obState.activity === "high" ? 1.65 : 1.48;
+  const baseCal = bw > 25 ? Math.round((bw * 22 + (sex === "male" ? 200 : 50)) * actMult) : 0;
+  const adjCal = obState.goal === "fatloss" ? baseCal - 350 : obState.goal === "hypertrophy" ? baseCal + 250 : baseCal;
+  const prot = bw > 25 ? Math.round(bw * 1.9) : 0;
+
+  document.getElementById("ob-summary-text").innerHTML =
+    `Мы собрали программу <strong>«${esc(prog.name)}»</strong> на <strong>${obState.days} тренировки в неделю</strong>.` +
+    (injuries.length ? `<br/>Учтены ваши ограничения — опасные упражнения автоматически заменены.` : "") +
+    (adjCal > 0 ? `<br/>Ориентир питания под вашу цель: <strong>~${adjCal} ккал/день</strong> и <strong>${prot} г белка</strong>.` : "");
+
+  nextObSlide(5);
+}
+
+async function skipOnboarding() {
+  await api("/api/profile", { method: "POST", body: JSON.stringify({ onboarding_done: true }) });
+  closeOnboarding();
+}
+
+function closeOnboarding() {
+  document.getElementById("onboarding-overlay").classList.remove("open");
+  loadDashboard();
+  loadPrograms();
+}
+
 // ---------------- INIT ----------------
 (async function init() {
   document.getElementById("w-date").value = new Date().toISOString().slice(0, 10);
   updateAuthUI();
   if (window.IRONPULSE_AUTH?.getCurrentUser && window.IRONPULSE_AUTH.getCurrentUser()) {
-    window.IRONPULSE_AUTH.syncNow().then(() => { if (state.view === "dashboard") loadDashboard(); }).catch(() => {});
+    await window.IRONPULSE_AUTH.syncNow().catch(() => {});
   }
   restoreDraft();
   renderLoggerExercises();
   await initLibraryFilters();
+  const dash = await api("/api/dashboard");
+  state.profile = dash.profile || {};
   await loadDashboard();
+  if (dash.profile && dash.profile.onboarding_done === false && (dash.stats?.workouts_count || 0) === 0) {
+    openOnboarding();
+  }
 })();
