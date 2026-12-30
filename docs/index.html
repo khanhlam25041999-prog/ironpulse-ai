@@ -56,6 +56,15 @@
 
     <!-- Main Workspace -->
     <main class="main-content">
+      <!-- Always-visible top bar for Auth & Cloud status (works on iPhone & Desktop on every tab) -->
+      <div class="top-bar">
+        <div class="row" style="gap:8px;">
+          <span class="top-brand-dot"></span>
+          <span style="font-weight:900;font-size:14px;letter-spacing:-0.01em;">IronPulse AI</span>
+          <span class="pill pill-green" id="top-cloud-pill">☁️ Облако</span>
+        </div>
+        <button class="btn btn-primary btn-sm" id="top-auth-btn" onclick="openAuthModal()">☁️ Войти / Регистрация</button>
+      </div>
 
       <!-- VIEW 1: DASHBOARD -->
       <section id="view-dashboard" class="view">
@@ -274,8 +283,11 @@
               </div>
             </div>
             <div class="mt-12">
-              <label class="field-label">Gemini API Key (опционально — для ИИ-анализа фото с камеры и глубокого чата)</label>
-              <input id="prof-gemini" type="password" placeholder="AIza... (оставьте пустым для встроенного ИИ-движка)" style="width:100%;" />
+              <label class="field-label">
+                Gemini API Key (бесплатный ключ для ИИ-анализа фото и глубокого чата) —
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:#ff4763;text-decoration:underline;">Получить бесплатно в Google AI Studio ↗</a>
+              </label>
+              <input id="prof-gemini" type="password" placeholder="AIza... (вставьте ключ из aistudio.google.com/apikey)" style="width:100%;" />
             </div>
             <div class="mt-12">
               <button class="btn btn-primary" onclick="saveProfile()">Сохранить профиль и пересчитать</button>
@@ -383,11 +395,12 @@
             <canvas id="cam-canvas" class="hidden"></canvas>
             <div class="row mt-12">
               <button class="btn btn-primary" id="cam-start-btn" onclick="startBodyCamera()">📷 Включить камеру</button>
-              <button class="btn btn-cyan hidden" id="cam-snap-btn" onclick="captureBodyPhoto()">⚡ Сделать снимок</button>
+              <button class="btn btn-cyan" id="cam-flip-btn" onclick="flipBodyCamera()">🔄 Задняя / Фронт</button>
+              <button class="btn btn-primary hidden" id="cam-snap-btn" onclick="captureBodyPhoto()">⚡ Сделать снимок</button>
               <button class="btn hidden" id="cam-stop-btn" onclick="stopBodyCamera()">Стоп</button>
               <label class="btn" style="cursor:pointer;">
                 📁 Загрузить фото
-                <input type="file" accept="image/*" capture="environment" class="hidden" onchange="handlePhotoUpload(event)" />
+                <input type="file" accept="image/*" class="hidden" onchange="handlePhotoUpload(event)" />
               </label>
             </div>
             <div class="mt-12">
